@@ -11,3 +11,29 @@ dialog{width:min(510px,calc(100% - 32px));padding:32px;border:0;border-radius:9p
 @media(max-width:900px){.header-label,.header-divider{display:none}.hero-art{height:310px}.art-book{width:270px;height:195px}.book-leaf{padding:22px 19px}.leaf-heading{font-size:21px}.art-orbit{width:265px;height:265px}.orbit-two{width:310px;height:310px}.hero{min-height:405px}.hero h1{font-size:60px}}
 @media(max-width:650px){.site-header{height:68px;padding:0 20px}.brand{font-size:22px}.header-right{gap:10px}.device-label{display:none}.header-add{padding:13px}.hero{display:block;margin:0 22px;min-height:0}.hero-copy{padding:48px 0 8px}.hero h1{font-size:56px}.hero-copy>p{font-size:13px}.hero-actions{gap:20px}.button-large{padding:17px}.hero-note{margin-top:27px}.hero-art{height:245px}.art-orbit{width:210px;height:210px}.orbit-two{width:245px;height:245px}.art-book{width:235px;height:165px}.book-leaf{padding:16px 17px}.leaf-heading{font-size:19px}.leaf-line{margin:6px 0}.leaf-sun{font-size:16px;margin-bottom:3px}.leaf-number{bottom:9px}.spark-one{right:12%;top:28px}.art-caption{bottom:3px}.shelf-section{padding:43px 22px 58px}.section-top h2{font-size:35px}.shelf-toolbar{margin-top:30px}.books-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:22px 15px}.empty-shelf{min-height:190px;gap:16px;padding:18px}.empty-illustration{width:60px;min-width:60px;transform:scale(.8)}.empty-shelf h3{font-size:19px}.empty-shelf p{line-height:1.6}.site-footer{padding:20px 22px;gap:12px;line-height:1.6}.site-footer span:last-child{display:none}dialog{padding:25px}.reader{grid-template-rows:65px 1fr 75px}.reader-header{grid-template-columns:auto minmax(0,1fr) auto;gap:10px}.reader-title strong{font-size:15px}.reader-title>span{font-size:7px}.reader-back span,.reader-icon,.download-menu summary span{display:none}.download-menu summary{padding:12px}.reader-actions{gap:0}.reader-kicker{top:15px;left:20px}.reader-stage{padding:35px 8px 12px}.book-area{gap:5px;height:calc(100% - 32px)}.book-frame{width:calc(100% - 64px);height:100%}.page{max-width:100%;height:auto;max-height:100%}.page-arrow{width:29px;height:29px}.page-arrow svg{width:16px;height:16px}.reader-tip{font-size:9px;margin-top:12px}.reader-footer{grid-template-columns:1fr;padding:0 23px}.reader-footer-left,.reader-footer-right{display:none}.reader-progress{gap:10px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+
+/* Covers and shelf progress */
+.book-card-actions{display:flex;align-items:center;gap:8px;flex:none}
+.cover-action{border:0;background:none;padding:2px 0;color:#8c9b8f;font-size:10px;font-weight:700;white-space:nowrap}
+.cover-action:hover{color:#b45a4b}
+.book-meta{display:flex;justify-content:space-between;gap:7px;margin:7px 0 7px}
+.book-meta span:last-child{color:#748d7b}
+.book-progress{height:4px;overflow:hidden;border-radius:6px;background:#e4ebe1}
+.book-progress-fill{height:100%;border-radius:inherit;background:#7c9b80;transition:width .25s ease}
+.cover-editor{display:flex;gap:22px;align-items:center;margin-top:28px}
+.cover-preview{flex:0 0 130px;aspect-ratio:.72;background:#edf1e9;box-shadow:0 8px 20px #2945371b;overflow:hidden}
+.cover-preview img{width:100%;height:100%;display:block;object-fit:contain}
+.cover-editor-copy{display:flex;align-items:flex-start;flex-direction:column;gap:12px}
+.cover-editor-copy p{margin:0;color:#75867a;font-size:12px;line-height:1.7}
+.cover-choose{cursor:pointer;white-space:normal}
+.cover-reset{border:0;padding:0;background:none;color:#b26e56;font-size:11px;font-weight:700;text-align:left}
+.cover-formats{color:#a3afa5;font-size:9px;font-weight:700;letter-spacing:.8px}
+
+/* Keep the current spread visible while the next pages are prepared. */
+.book-frame{position:relative;isolation:isolate;touch-action:pan-y pinch-zoom}
+.page-spread{position:absolute;inset:0}
+.page{backface-visibility:hidden;will-change:transform,opacity}
+.page img{display:block;max-width:100%;max-height:100%;width:100%;height:100%;object-fit:contain;user-select:none;-webkit-user-drag:none}
+.book-frame.is-swiping{cursor:grabbing;user-select:none}
+.book-frame.is-swiping .page{transition:none}
+@media(max-width:650px){.cover-preview{flex-basis:100px}.cover-editor{gap:16px}.cover-editor-copy p{font-size:11px}.cover-choose{padding:13px;font-size:11px}.cover-action{font-size:9px}.book-card-actions{gap:5px}}

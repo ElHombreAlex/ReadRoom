@@ -20,6 +20,7 @@
     <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M5 18v3h14v-3"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M9 7V4h6v3m2 0-1 13H8L7 7m3 4v5m4-5v5"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="m4 17 5-5 3.5 3.5 2.5-2.5 5 5"/></symbol>
     <symbol id="i-expand" viewBox="0 0 24 24"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"/></symbol>
   </svg>
 
@@ -65,10 +66,17 @@
     <div class="dialog-foot"><span>✳</span> Your shelf stays in this browser on this device.</div>
   </dialog>
 
+  <dialog id="cover-dialog" aria-labelledby="cover-dialog-title">
+    <div class="dialog-head"><div><div class="eyebrow"><span class="eyebrow-line"></span> MAKE IT YOURS</div><h2 id="cover-dialog-title">Choose a cover<span class="title-dot">.</span></h2><p id="cover-book-name"></p></div><button class="icon-button dialog-close" id="cover-close" aria-label="Close"><svg><use href="#i-close"/></svg></button></div>
+    <div class="cover-editor"><div class="cover-preview"><img id="cover-preview-image" alt="Current book cover"></div><div class="cover-editor-copy"><p>Your image becomes the first page of your flipbook and appears on your shelf.</p><button id="cover-choose" type="button" class="button button-dark cover-choose"><svg><use href="#i-image"/></svg> Choose an image</button><input id="cover-input" type="file" accept="image/png,image/jpeg,image/webp" hidden><button id="cover-reset" class="cover-reset" type="button">Use the PDF’s original cover</button><span class="cover-formats">JPG, PNG OR WEBP · UP TO 12 MB</span></div></div>
+    <div id="cover-status" class="import-status" role="status" aria-live="polite" hidden></div>
+    <div class="dialog-foot"><span>✳</span> Your image stays on this device.</div>
+  </dialog>
+
   <section id="reader-view" class="reader" aria-label="Book reader" hidden>
     <header class="reader-header"><button class="reader-back" id="back-to-shelf" aria-label="Back to shelf"><svg><use href="#i-left"/></svg><span>Back to shelf</span></button><div class="reader-title"><span>NOW READING</span><strong id="reader-book-title"></strong></div><div class="reader-actions"><button class="reader-icon" id="fullscreen-button" title="Full screen" aria-label="Full screen"><svg><use href="#i-expand"/></svg></button><details class="download-menu"><summary class="button button-dark" aria-label="Download options"><svg><use href="#i-download"/></svg><span>Download</span></summary><div class="download-popover"><button id="download-flipbook"><strong>Offline flipbook</strong><span>Page turns in one HTML file</span></button><button id="download-pdf"><strong>Original PDF</strong><span>Save the source document</span></button></div></details></div></header>
     <div class="reader-stage"><div class="reader-kicker"><span class="live-dot"></span><span>YOUR READING SPACE</span></div><div class="book-area"><button class="page-arrow previous" id="prev-page" aria-label="Previous page"><svg><use href="#i-left"/></svg></button><div class="book-frame" id="book-frame"><div class="page-spread" id="page-spread"></div></div><button class="page-arrow next" id="next-page" aria-label="Next page"><svg><use href="#i-right"/></svg></button></div><p class="reader-tip" id="reader-tip">Use the arrows or swipe to turn a page</p></div>
-    <footer class="reader-footer"><div class="reader-footer-left"><span class="reader-mini-mark">✳</span><span>ONE PAGE AT A TIME</span></div><div class="reader-progress"><input type="range" id="page-slider" min="1" value="1" aria-label="Choose page"><div class="page-indicator"><label for="page-number">PAGE</label> <input id="page-number" type="number" min="1" value="1" aria-label="Page number"> <span>OF <span id="page-total">1</span></span></div></div><div class="reader-footer-right" id="reader-layout-label">AUTO FIT</div></footer>
+    <footer class="reader-footer"><div class="reader-footer-left"><span class="reader-mini-mark">✳</span><span>ONE PAGE AT A TIME</span></div><div class="reader-progress"><input type="range" id="page-slider" min="1" value="1" aria-label="Choose page"><div class="page-indicator"><label id="page-label" for="page-number">PAGE</label> <input id="page-number" type="number" min="1" value="1" aria-label="Page number"> <span id="page-total-label">OF <span id="page-total">1</span></span></div></div><div class="reader-footer-right" id="reader-layout-label">AUTO FIT</div></footer>
   </section>
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 </body>

@@ -7,6 +7,8 @@ const inputs = {
   "/index.html": ["src/index.html", "text/html; charset=utf-8"],
   "/assets/style.css": ["src/style.css", "text/css; charset=utf-8"],
   "/assets/app.js": ["src/app.js", "text/javascript; charset=utf-8"],
+  "/assets/reader-model.js": ["src/reader-model.js", "text/javascript; charset=utf-8"],
+  "/assets/swipe.js": ["src/swipe.js", "text/javascript; charset=utf-8"],
   "/assets/pdf.min.mjs": ["vendor/pdf.min.mjs", "text/javascript; charset=utf-8"],
   "/assets/pdf.worker.min.mjs": ["vendor/pdf.worker.min.mjs", "text/javascript; charset=utf-8"],
 };

@@ -25,8 +25,9 @@ ReadRoom has no built-in login. Keep it on a trusted network, or put it behind a
 ## Use
 
 1. Select **Add a book** and choose a PDF, or select **Import a link** and enter a direct PDF URL. Files up to 32 MB are supported.
-2. Open a book from the shelf. Use the arrows, swipe, keyboard arrow keys, or the page control. The reader displays one page on narrow screens and a spread on larger screens.
-3. Select **Download → Offline flipbook** to save a single HTML file containing the book and reader. Open that file in a browser that supports local HTML and JavaScript. Some mobile file managers preview HTML rather than running it; a compatible local HTML viewer may be needed. **Original PDF** downloads the unmodified document.
+2. Select **Cover** below any book to choose a JPG, PNG, or WebP image. It appears on the shelf and as a front cover in the reader; the cover dialog can restore the PDF's original first page.
+3. Open a book from the shelf. Use the arrows, swipe or drag a page, keyboard arrow keys, or the page control. The reader displays one page on narrow screens and a spread on larger screens. Each shelf card shows the current page and progress through the PDF.
+4. Select **Download → Offline flipbook** to save a single HTML file containing the book, its custom cover, and reader. Open that file in a browser that supports local HTML and JavaScript. Some mobile file managers preview HTML rather than running it; a compatible local HTML viewer may be needed. **Original PDF** downloads the unmodified document.
 
 Imported files, covers, and reading positions are stored in the current browser on the current device. They are not synced between devices; clearing browser storage removes the local shelf. File imports stay on the device. For a URL import, the server fetches the requested PDF and returns it to the browser; it does not store the book on disk.
 

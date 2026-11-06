@@ -1,10 +1,13 @@
 import * as pdfjs from "./pdf.min.mjs";
+import { spreadStart, pagesFor, adjacentPosition, progressPercent, lastVisiblePage } from "./reader-model.js";
+import { installPageSwipe } from "./swipe.js";
 
 pdfjs.GlobalWorkerOptions.workerSrc = "/assets/pdf.worker.min.mjs";
 const MAX_BYTES = 32 * 1024 * 1024;
 const $ = (selector) => document.querySelector(selector);
 const dialog = $("#import-dialog");
 const status = $("#import-status");
+const coverDialog = $("#cover-dialog");
 const dbPromise = new Promise((resolve, reject) => {
   const request = indexedDB.open("readroom-library", 1);
   request.onupgradeneeded = () => request.result.createObjectStore("books", { keyPath: "id" });
@@ -15,7 +18,12 @@ let currentBook = null;
 let currentPdf = null;
 let currentPage = 1;
 let renderVersion = 0;
-let renderTasks = [];
+let renderingTasks = new Set();
+let pageCache = new Map();
+let turnInProgress = false;
+let coverBook = null;
+let swipePreview = null;
+let previewVersion = 0;
 let busy = false;
 let saveTimer;
 let toastTimer;
@@ -103,9 +111,9 @@ async function renderLibrary() {
       const cover = document.createElement("button");
       cover.className = "book-cover";
       cover.setAttribute("aria-label", `Read ${book.title}`);
-      if (book.cover) {
+      if (book.customCover || book.cover) {
         const image = document.createElement("img");
-        image.src = book.cover;
+        image.src = book.customCover || book.cover;
         image.alt = "";
         cover.append(image);
       } else {
@@ -123,8 +131,20 @@ async function renderLibrary() {
       title.textContent = book.title;
       const meta = document.createElement("p");
       meta.className = "book-meta";
-      meta.textContent = book.lastPage > 1 ? `Page ${book.lastPage} of ${book.pageCount}` : `${book.pageCount} pages`;
-      text.append(title, meta);
+      const position = document.createElement("span");
+      position.textContent = book.customCover && book.lastPage === 0 ? `Cover · ${book.pageCount} pages` : `Page ${Math.max(1, book.lastPage || 1)} of ${book.pageCount}`;
+      const progress = progressPercent(book.lastVisiblePage ?? book.lastPage, book.pageCount, Boolean(book.lastReadAt || book.lastPage > 1));
+      const percentage = document.createElement("span");
+      percentage.textContent = `${progress}%`;
+      meta.append(position, percentage);
+      text.append(title);
+      const actions = document.createElement("div");
+      actions.className = "book-card-actions";
+      const editCover = document.createElement("button");
+      editCover.className = "cover-action";
+      editCover.textContent = "Cover";
+      editCover.setAttribute("aria-label", `Choose cover for ${book.title}`);
+      editCover.addEventListener("click", () => openCoverEditor(book));
       const remove = document.createElement("button");
       remove.className = "delete-book";
       remove.setAttribute("aria-label", `Remove ${book.title} from your shelf`);
@@ -134,11 +154,89 @@ async function renderLibrary() {
         try { await deleteBook(book.id); await renderLibrary(); notify("Book removed from your shelf."); }
         catch (error) { notify(friendlyError(error)); }
       });
-      info.append(text, remove);
-      card.append(cover, info);
+      actions.append(editCover, remove);
+      info.append(text, actions);
+      const track = document.createElement("div");
+      track.className = "book-progress";
+      track.setAttribute("role", "progressbar");
+      track.setAttribute("aria-label", `Reading progress for ${book.title}`);
+      track.setAttribute("aria-valuemin", "0");
+      track.setAttribute("aria-valuemax", "100");
+      track.setAttribute("aria-valuenow", String(progress));
+      const fill = document.createElement("div");
+      fill.className = "book-progress-fill";
+      fill.style.width = `${progress}%`;
+      track.append(fill);
+      card.append(cover, info, meta, track);
       grid.append(card);
     }
   } catch { notify("Your bookshelf is unavailable. Enable browser storage and try again."); }
+}
+
+function openCoverEditor(book) {
+  coverBook = book;
+  $("#cover-book-name").textContent = book.title;
+  $("#cover-preview-image").src = book.customCover || book.cover || "";
+  $("#cover-reset").hidden = !book.customCover;
+  $("#cover-input").value = "";
+  $("#cover-status").hidden = true;
+  coverDialog.showModal();
+}
+
+async function prepareCoverImage(file) {
+  if (!file || !["image/jpeg", "image/png", "image/webp"].includes(file.type)) throw new Error("Choose a JPG, PNG, or WebP image.");
+  if (file.size > 12 * 1024 * 1024) throw new Error("Choose an image smaller than 12 MB.");
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = () => reject(new Error("That image could not be opened.")); image.src = url; });
+    if (!image.naturalWidth || !image.naturalHeight || image.naturalWidth * image.naturalHeight > 60000000) throw new Error("That image is too large to use as a cover.");
+    const scale = Math.min(1, 1600 / Math.max(image.naturalWidth, image.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const context = canvas.getContext("2d");
+    context.fillStyle = "#fff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", 0.88);
+  } finally { URL.revokeObjectURL(url); }
+}
+
+async function updateCover(file) {
+  if (!coverBook || !file) return;
+  const message = $("#cover-status");
+  message.hidden = false;
+  message.classList.remove("error");
+  message.textContent = "Preparing your cover…";
+  try {
+    const customCover = await prepareCoverImage(file);
+    const updated = { ...coverBook, customCover };
+    if (!updated.lastReadAt && (updated.lastPage || 1) <= 1) updated.lastPage = 0;
+    await saveBook(updated);
+    coverDialog.close();
+    await renderLibrary();
+    notify(`Cover updated for “${updated.title}”.`);
+  } catch (error) { message.textContent = friendlyError(error); message.classList.add("error"); }
+  finally { $("#cover-input").value = ""; }
+}
+
+async function resetCover() {
+  if (!coverBook) return;
+  const updated = { ...coverBook };
+  delete updated.customCover;
+  if (updated.lastPage === 0) updated.lastPage = 1;
+  try {
+    await saveBook(updated);
+    coverDialog.close();
+    await renderLibrary();
+    notify("Original PDF cover restored.");
+  } catch (error) {
+    const message = $("#cover-status");
+    message.hidden = false;
+    message.classList.add("error");
+    message.textContent = friendlyError(error);
+  }
 }
 
 async function createCover(pdf) {
@@ -215,9 +313,14 @@ async function openBook(book) {
   try {
     notify("Opening your book…");
     currentBook = book;
+    pageCache.clear();
     const data = new Uint8Array(await book.blob.arrayBuffer());
     currentPdf = await pdfjs.getDocument({ data, isEvalSupported: false }).promise;
-    currentPage = Math.max(1, Math.min(book.lastPage || 1, currentPdf.numPages));
+    const minimum = book.customCover ? 0 : 1;
+    currentPage = Math.max(minimum, Math.min(Number.isFinite(book.lastPage) ? book.lastPage : 1, currentPdf.numPages));
+    book.lastVisiblePage = lastVisiblePage(currentPage, currentPdf.numPages, isSinglePage(), Boolean(book.customCover));
+    book.lastReadAt = Date.now();
+    saveBook(book).catch(() => notify("Could not save your reading position."));
     $("#library-view").hidden = true;
     $("#reader-view").hidden = false;
     $("#reader-book-title").textContent = book.title;
@@ -233,82 +336,211 @@ async function openBook(book) {
   }
 }
 
-function spreadStart(page) { return page <= 1 ? 1 : page % 2 ? page - 1 : page; }
-function spreadPages() {
-  if (isSinglePage()) return [currentPage];
-  const first = spreadStart(currentPage);
-  return first === 1 ? [null, 1] : [first, first + 1 <= currentPdf.numPages ? first + 1 : null];
+function displayedPosition() {
+  return isSinglePage() ? currentPage : spreadStart(currentPage, Boolean(currentBook?.customCover));
 }
-async function renderPages(direction = "") {
-  if (!currentPdf) return;
-  const version = ++renderVersion;
-  for (const task of renderTasks) task.cancel();
-  renderTasks = [];
-  const pages = spreadPages();
-  const numbers = pages.filter(Boolean);
-  const reference = await currentPdf.getPage(numbers[0]);
-  if (version !== renderVersion) return;
-  const frame = $("#book-frame");
-  const base = reference.getViewport({ scale: 1 });
-  const maxWidth = frame.clientWidth / pages.length;
-  const height = Math.max(50, Math.min(frame.clientHeight, maxWidth * base.height / base.width, 1000));
-  const width = height * base.width / base.height;
-  const spread = $("#page-spread");
-  spread.replaceChildren();
-  spread.className = `page-spread${direction ? ` turn-${direction}` : ""}`;
+function canMove(delta) {
+  if (!currentPdf || turnInProgress) return false;
+  return adjacentPosition(currentPage, currentPdf.numPages, isSinglePage(), Boolean(currentBook.customCover), delta) !== displayedPosition();
+}
+function updateReaderControls() {
+  const displayed = displayedPosition();
+  const isCover = displayed === 0;
   $("#reader-layout-label").textContent = isSinglePage() ? "SINGLE PAGE" : "TWO-PAGE VIEW";
-  $("#page-slider").value = currentPage;
-  $("#page-number").value = currentPage;
-  $("#prev-page").disabled = currentPage <= 1;
-  $("#next-page").disabled = isSinglePage() ? currentPage >= currentPdf.numPages : currentPage === 1 ? currentPdf.numPages <= 1 : spreadStart(currentPage) + 1 >= currentPdf.numPages;
-  const render = pages.map(async (number, index) => {
-    const el = document.createElement("div");
-    el.className = `page ${pages.length === 1 || index === 1 ? "page-right" : "page-left"}${number ? "" : " page-empty"}`;
-    el.style.width = `${width}px`;
-    el.style.height = `${height}px`;
-    spread.append(el);
-    if (!number) return;
-    const page = number === numbers[0] ? reference : await currentPdf.getPage(number);
-    if (version !== renderVersion) return;
-    const one = page.getViewport({ scale: 1 });
-    const scale = Math.min(2, devicePixelRatio || 1) * Math.min(width / one.width, height / one.height);
-    const viewport = page.getViewport({ scale });
+  $("#page-slider").min = currentBook.customCover ? 0 : 1;
+  $("#page-slider").value = displayed;
+  $("#page-label").textContent = isCover ? "COVER" : "PAGE";
+  $("#page-number").hidden = isCover;
+  $("#page-total-label").hidden = isCover;
+  $("#page-number").value = isCover ? 1 : displayed;
+  $("#prev-page").disabled = !canMove(-1);
+  $("#next-page").disabled = !canMove(1);
+}
+
+async function cachedPage(pdf, number, width, height) {
+  const ratio = Math.min(2, devicePixelRatio || 1);
+  const key = `${number}:${Math.round(width)}:${Math.round(height)}:${ratio}`;
+  if (pageCache.has(key)) {
+    const hit = pageCache.get(key);
+    pageCache.delete(key);
+    pageCache.set(key, hit);
+    return hit;
+  }
+  const pending = (async () => {
+    const page = await pdf.getPage(number);
+    const base = page.getViewport({ scale: 1 });
+    const viewport = page.getViewport({ scale: ratio * Math.min(width / base.width, height / base.height) });
     const canvas = document.createElement("canvas");
     canvas.width = Math.ceil(viewport.width);
     canvas.height = Math.ceil(viewport.height);
-    canvas.style.width = `${viewport.width / Math.min(2, devicePixelRatio || 1)}px`;
-    canvas.style.height = `${viewport.height / Math.min(2, devicePixelRatio || 1)}px`;
-    canvas.setAttribute("aria-label", `Page ${number}`);
-    el.append(canvas);
+    canvas.style.width = `${viewport.width / ratio}px`;
+    canvas.style.height = `${viewport.height / ratio}px`;
     const task = page.render({ canvasContext: canvas.getContext("2d"), canvas, viewport });
-    renderTasks.push(task);
-    try { await task.promise; } catch (error) { if (error.name !== "RenderingCancelledException") throw error; }
-  });
-  try { await Promise.all(render); } catch (error) { notify(friendlyError(error)); }
+    renderingTasks.add(task);
+    try { await task.promise; } finally { renderingTasks.delete(task); }
+    return canvas;
+  })();
+  pageCache.set(key, pending);
+  while (pageCache.size > 8) pageCache.delete(pageCache.keys().next().value);
+  try { return await pending; } catch (error) { if (pageCache.get(key) === pending) pageCache.delete(key); throw error; }
 }
-function setPage(page, direction = "") {
+
+async function buildSpread(pdf, book, page, frame) {
+  const numbers = pagesFor(page, pdf.numPages, isSinglePage(), Boolean(book.customCover));
+  const reference = await pdf.getPage(numbers.find((number) => number > 0) || 1);
+  const base = reference.getViewport({ scale: 1 });
+  const height = Math.max(50, Math.min(frame.clientHeight, frame.clientWidth / numbers.length * base.height / base.width, 1000));
+  const width = height * base.width / base.height;
+  const spread = document.createElement("div");
+  spread.className = "page-spread";
+  const holders = numbers.map((number, index) => {
+    const holder = document.createElement("div");
+    holder.className = `page ${numbers.length === 1 || index === 1 ? "page-right" : "page-left"}${number === null ? " page-empty" : ""}`;
+    holder.style.width = `${width}px`;
+    holder.style.height = `${height}px`;
+    spread.append(holder);
+    return holder;
+  });
+  await Promise.all(numbers.map(async (number, index) => {
+    if (number === null) return;
+    if (number === 0) {
+      const image = new Image();
+      image.alt = "Custom cover";
+      image.draggable = false;
+      image.src = book.customCover;
+      if (image.decode) await image.decode().catch(() => {});
+      holders[index].append(image);
+      return;
+    }
+    const original = await cachedPage(pdf, number, width, height);
+    const canvas = document.createElement("canvas");
+    canvas.width = original.width;
+    canvas.height = original.height;
+    canvas.style.width = original.style.width;
+    canvas.style.height = original.style.height;
+    canvas.setAttribute("aria-label", `Page ${number}`);
+    canvas.getContext("2d").drawImage(original, 0, 0);
+    holders[index].append(canvas);
+  }));
+  return { spread, width, height };
+}
+
+function prefetchNearby(pdf, book, page, width, height) {
+  const single = isSinglePage();
+  const hasCover = Boolean(book.customCover);
+  const adjacent = [-1, 1].map((direction) => adjacentPosition(page, pdf.numPages, single, hasCover, direction));
+  const numbers = new Set(adjacent.flatMap((position) => pagesFor(position, pdf.numPages, single, hasCover)).filter((number) => number > 0));
+  setTimeout(async () => {
+    if (currentPdf !== pdf) return;
+    for (const number of numbers) {
+      if (currentPdf !== pdf) return;
+      await cachedPage(pdf, number, width, height).catch(() => {});
+    }
+  }, 50);
+}
+
+function pageLeaf(spread, direction) {
+  if (!spread) return null;
+  const pages = spread.querySelectorAll(".page");
+  return pages.length === 1 ? pages[0] : direction > 0 ? pages[pages.length - 1] : pages[0];
+}
+
+function clearSwipePreview() {
+  ++previewVersion;
+  swipePreview?.spread.remove();
+  swipePreview = null;
+}
+
+async function showSwipePreview(direction) {
+  if (!canMove(direction)) return;
+  const token = ++previewVersion;
+  const pdf = currentPdf;
+  const book = currentBook;
+  const page = adjacentPosition(currentPage, pdf.numPages, isSinglePage(), Boolean(book.customCover), direction);
+  try {
+    const prepared = await buildSpread(pdf, book, page, $("#book-frame"));
+    if (token !== previewVersion || currentPdf !== pdf || !canMove(direction)) return;
+    prepared.spread.classList.add("swipe-preview");
+    prepared.spread.setAttribute("aria-hidden", "true");
+    prepared.spread.style.zIndex = "0";
+    $("#book-frame").prepend(prepared.spread);
+    swipePreview = { ...prepared, page, direction };
+  } catch { /* The normal turn will report an error if this page cannot render. */ }
+}
+
+function takeSwipePreview(page, direction) {
+  const preview = swipePreview;
+  swipePreview = null;
+  ++previewVersion;
+  if (!preview) return null;
+  if (preview.page !== page || preview.direction !== direction) { preview.spread.remove(); return null; }
+  preview.spread.classList.remove("swipe-preview");
+  preview.spread.removeAttribute("aria-hidden");
+  return preview;
+}
+
+async function renderPages(direction = "", draggedLeaf = null) {
   if (!currentPdf) return;
-  currentPage = Math.max(1, Math.min(currentPdf.numPages, Math.trunc(page)));
-  if (!isSinglePage()) currentPage = spreadStart(currentPage);
-  renderPages(direction);
+  const version = ++renderVersion;
+  const pdf = currentPdf;
+  const book = currentBook;
+  const page = currentPage;
+  const frame = $("#book-frame");
+  try {
+    const prepared = direction ? takeSwipePreview(page, direction === "forward" ? 1 : -1) : (clearSwipePreview(), null);
+    const { spread, width, height } = prepared || await buildSpread(pdf, book, page, frame);
+    if (version !== renderVersion || currentPdf !== pdf) return;
+    const old = frame.querySelector("#page-spread");
+    for (const stale of frame.querySelectorAll(".page-spread:not(#page-spread)")) if (stale !== spread) stale.remove();
+    if (old) { old.removeAttribute("id"); old.setAttribute("aria-hidden", "true"); old.style.zIndex = "2"; }
+    spread.id = "page-spread";
+    spread.style.zIndex = "1";
+    frame.append(spread);
+    updateReaderControls();
+    const leaf = draggedLeaf?.isConnected ? draggedLeaf : pageLeaf(old, direction === "forward" ? 1 : -1);
+    if (direction && old?.children.length && leaf && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      leaf.style.transformOrigin = direction === "forward" ? "left center" : "right center";
+      const from = leaf.style.transform || "rotateY(0deg)";
+      const to = `rotateY(${direction === "forward" ? -88 : 88}deg)`;
+      const turn = leaf.animate([{ transform: from, opacity: Number(leaf.style.opacity || 1) }, { transform: to, opacity: .45 }], { duration: 260, easing: "cubic-bezier(.2,.65,.3,1)", fill: "forwards" });
+      const fade = old.animate([{ opacity: 1, offset: 0 }, { opacity: 1, offset: .45 }, { opacity: 0, offset: 1 }], { duration: 260, easing: "ease-out", fill: "forwards" });
+      await Promise.allSettled([turn.finished, fade.finished]);
+    }
+    old?.remove();
+    if (version === renderVersion && currentPdf === pdf) prefetchNearby(pdf, book, page, width, height);
+  } catch (error) {
+    if (version === renderVersion && error.name !== "RenderingCancelledException") notify(friendlyError(error));
+    if (draggedLeaf) { draggedLeaf.style.transform = ""; draggedLeaf.style.opacity = ""; draggedLeaf.style.transformOrigin = ""; }
+  } finally {
+    if (version === renderVersion) { turnInProgress = false; if (currentPdf) updateReaderControls(); }
+  }
+}
+function setPage(page, direction = "", leaf = null) {
+  if (!currentPdf || (turnInProgress && direction)) return;
+  const minimum = currentBook.customCover ? 0 : 1;
+  currentPage = Math.max(minimum, Math.min(currentPdf.numPages, Number.isFinite(page) ? Math.trunc(page) : minimum));
+  if (!isSinglePage()) currentPage = spreadStart(currentPage, Boolean(currentBook.customCover));
+  turnInProgress = Boolean(direction);
+  renderPages(direction, leaf);
   currentBook.lastPage = currentPage;
+  currentBook.lastVisiblePage = lastVisiblePage(currentPage, currentPdf.numPages, isSinglePage(), Boolean(currentBook.customCover));
+  currentBook.lastReadAt = Date.now();
   const book = currentBook;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => saveBook(book).catch(() => notify("Could not save your reading position.")), 200);
 }
-function movePage(delta) {
-  if (!currentPdf) return;
-  let page;
-  if (isSinglePage()) page = currentPage + delta;
-  else if (delta > 0) page = currentPage === 1 ? 2 : spreadStart(currentPage) + 2;
-  else page = currentPage <= 2 ? 1 : spreadStart(currentPage) - 2;
-  if (delta > 0 && $("#next-page").disabled || delta < 0 && $("#prev-page").disabled) return;
-  setPage(page, delta > 0 ? "forward" : "backward");
+function movePage(delta, leaf = null) {
+  if (!canMove(delta)) return;
+  const page = adjacentPosition(currentPage, currentPdf.numPages, isSinglePage(), Boolean(currentBook.customCover), delta);
+  setPage(page, delta > 0 ? "forward" : "backward", leaf);
 }
 async function closeBook() {
   ++renderVersion;
-  for (const task of renderTasks) task.cancel();
-  renderTasks = [];
+  for (const task of renderingTasks) task.cancel();
+  renderingTasks.clear();
+  pageCache.clear();
+  clearSwipePreview();
+  turnInProgress = false;
   clearTimeout(saveTimer);
   if (currentBook) await saveBook(currentBook).catch(() => notify("Could not save your reading position."));
   if (currentPdf) await currentPdf.destroy();
@@ -316,6 +548,10 @@ async function closeBook() {
   currentBook = null;
   $("#reader-view").hidden = true;
   $("#library-view").hidden = false;
+  const spread = document.createElement("div");
+  spread.id = "page-spread";
+  spread.className = "page-spread";
+  $("#book-frame").replaceChildren(spread);
   $(".download-menu").open = false;
   if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
   await renderLibrary();
@@ -346,55 +582,111 @@ async function offlineReader(payload) {
     const library = await import(libraryUrl);
     library.GlobalWorkerOptions.workerSrc = workerUrl;
     const pdf = await library.getDocument({ data: decode(payload.pdf), isEvalSupported: false }).promise;
-    let pageNumber = Math.max(1, Math.min(payload.page || 1, pdf.numPages));
+    const hasCover = Boolean(payload.cover);
+    let pageNumber = Math.max(hasCover ? 0 : 1, Math.min(Number.isFinite(payload.page) ? payload.page : 1, pdf.numPages));
     let generation = 0;
-    let tasks = [];
+    let turning = false;
+    const cache = new Map();
+    const frame = byId("pages");
     const single = () => innerWidth <= 650 || (innerWidth < 1000 && innerHeight > innerWidth);
-    const spreadStart = (page) => page <= 1 ? 1 : page % 2 ? page - 1 : page;
-    function update() {
-      const version = ++generation;
-      tasks.forEach((task) => task.cancel()); tasks = [];
-      const current = single() ? pageNumber : spreadStart(pageNumber);
-      const numbers = single() ? [current] : current === 1 ? [null, 1] : [current, current + 1 <= pdf.numPages ? current + 1 : null];
-      const frame = byId("pages");
-      frame.replaceChildren();
-      byId("count").textContent = `PAGE ${current} OF ${pdf.numPages}`;
+    const displayed = () => single() ? pageNumber : spreadStart(pageNumber, hasCover);
+    const canMove = (direction) => !turning && adjacentPosition(pageNumber, pdf.numPages, single(), hasCover, direction) !== displayed();
+    const leafFor = (spread, direction) => {
+      const pages = spread?.querySelectorAll(".page") || [];
+      return pages.length === 1 ? pages[0] : direction > 0 ? pages[pages.length - 1] : pages[0];
+    };
+    function controls() {
+      const current = displayed();
+      byId("count").textContent = current === 0 ? `COVER · ${pdf.numPages} PAGES` : `PAGE ${current} OF ${pdf.numPages}`;
+      byId("slider").min = hasCover ? 0 : 1;
       byId("slider").max = pdf.numPages;
       byId("slider").value = current;
-      byId("previous").disabled = current <= 1;
-      byId("next").disabled = single() ? current >= pdf.numPages : current === 1 ? pdf.numPages <= 1 : current + 1 >= pdf.numPages;
-      pdf.getPage(numbers.find(Boolean)).then(async (first) => {
+      byId("previous").disabled = !canMove(-1);
+      byId("next").disabled = !canMove(1);
+    }
+    async function raster(number, width, height) {
+      const ratio = Math.min(devicePixelRatio || 1, 2);
+      const key = `${number}:${Math.round(width)}:${Math.round(height)}:${ratio}`;
+      if (cache.has(key)) return cache.get(key);
+      const pending = (async () => {
+        const page = await pdf.getPage(number);
+        const base = page.getViewport({ scale: 1 });
+        const viewport = page.getViewport({ scale: Math.min(width / base.width, height / base.height) * ratio });
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.ceil(viewport.width); canvas.height = Math.ceil(viewport.height);
+        canvas.style.width = `${viewport.width / ratio}px`; canvas.style.height = `${viewport.height / ratio}px`;
+        await page.render({ canvasContext: canvas.getContext("2d"), canvas, viewport }).promise;
+        return canvas;
+      })();
+      cache.set(key, pending);
+      while (cache.size > 8) cache.delete(cache.keys().next().value);
+      try { return await pending; } catch (error) { cache.delete(key); throw error; }
+    }
+    async function update(direction = 0, draggedLeaf = null) {
+      const version = ++generation;
+      const current = pageNumber;
+      const numbers = pagesFor(current, pdf.numPages, single(), hasCover);
+      try {
+        const first = await pdf.getPage(numbers.find((number) => number > 0) || 1);
         if (version !== generation) return;
         const viewport = first.getViewport({ scale: 1 });
         const height = Math.min(frame.clientHeight, (frame.clientWidth / numbers.length) * viewport.height / viewport.width);
         const width = height * viewport.width / viewport.height;
-        await Promise.all(numbers.map(async (number, index) => {
+        const layer = document.createElement("div");
+        layer.className = "offline-spread";
+        const holders = numbers.map((number, index) => {
           const holder = document.createElement("div");
-          holder.className = `page ${index ? "right" : "left"}`;
+          holder.className = `page ${numbers.length === 1 || index ? "right" : "left"}`;
           holder.style.width = `${width}px`; holder.style.height = `${height}px`;
-          frame.append(holder);
-          if (!number) return;
-          const page = number === numbers.find(Boolean) ? first : await pdf.getPage(number);
-          if (version !== generation) return;
-          const base = page.getViewport({ scale: 1 });
-          const ratio = Math.min(devicePixelRatio || 1, 2);
-          const scaled = page.getViewport({ scale: Math.min(width / base.width, height / base.height) * ratio });
+          layer.append(holder);
+          return holder;
+        });
+        await Promise.all(numbers.map(async (number, index) => {
+          if (number === null) return;
+          if (number === 0) {
+            const image = new Image(); image.alt = "Custom cover"; image.draggable = false; image.src = payload.cover;
+            if (image.decode) await image.decode().catch(() => {});
+            holders[index].append(image);
+            return;
+          }
+          const original = await raster(number, width, height);
           const canvas = document.createElement("canvas");
-          canvas.width = Math.ceil(scaled.width); canvas.height = Math.ceil(scaled.height);
-          canvas.style.width = `${scaled.width / ratio}px`; canvas.style.height = `${scaled.height / ratio}px`;
-          holder.append(canvas);
-          const task = page.render({ canvasContext: canvas.getContext("2d"), canvas, viewport: scaled });
-          tasks.push(task);
-          try { await task.promise; } catch (error) { if (error.name !== "RenderingCancelledException") throw error; }
+          canvas.width = original.width; canvas.height = original.height;
+          canvas.style.width = original.style.width; canvas.style.height = original.style.height;
+          canvas.setAttribute("aria-label", `Page ${number}`);
+          canvas.getContext("2d").drawImage(original, 0, 0);
+          holders[index].append(canvas);
         }));
-      }).catch((error) => { byId("message").textContent = error.message; });
+        if (version !== generation) return;
+        const old = frame.querySelector(".offline-spread.current");
+        frame.querySelectorAll(".offline-spread:not(.current)").forEach((item) => item.remove());
+        if (old) { old.classList.remove("current"); old.style.zIndex = "2"; old.setAttribute("aria-hidden", "true"); }
+        layer.classList.add("current"); layer.style.zIndex = "1"; frame.append(layer);
+        controls();
+        const leaf = draggedLeaf?.isConnected ? draggedLeaf : leafFor(old, direction);
+        if (direction && leaf && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+          leaf.style.transformOrigin = direction > 0 ? "left center" : "right center";
+          const turn = leaf.animate([{ transform: leaf.style.transform || "rotateY(0deg)", opacity: Number(leaf.style.opacity || 1) }, { transform: `rotateY(${direction > 0 ? -88 : 88}deg)`, opacity: .45 }], { duration: 260, easing: "cubic-bezier(.2,.65,.3,1)", fill: "forwards" });
+          const fade = old.animate([{ opacity: 1, offset: 0 }, { opacity: 1, offset: .45 }, { opacity: 0, offset: 1 }], { duration: 260, easing: "ease-out", fill: "forwards" });
+          await Promise.allSettled([turn.finished, fade.finished]);
+        }
+        old?.remove();
+        if (version !== generation) return;
+        const positions = [-1, 1].map((delta) => adjacentPosition(current, pdf.numPages, single(), hasCover, delta));
+        const nearby = new Set(positions.flatMap((position) => pagesFor(position, pdf.numPages, single(), hasCover)).filter((number) => number > 0));
+        setTimeout(async () => { for (const number of nearby) await raster(number, width, height).catch(() => {}); }, 50);
+      } catch (error) {
+        byId("message").textContent = error.message;
+        if (draggedLeaf) { draggedLeaf.style.transform = ""; draggedLeaf.style.opacity = ""; }
+      } finally {
+        if (version === generation) { turning = false; controls(); }
+      }
     }
-    function move(delta) {
-      if (delta > 0 && byId("next").disabled || delta < 0 && byId("previous").disabled) return;
-      const current = single() ? pageNumber : spreadStart(pageNumber);
-      pageNumber = single() ? current + delta : delta > 0 ? (current === 1 ? 2 : current + 2) : (current <= 2 ? 1 : current - 2);
-      byId("pages").className = delta > 0 ? "turn-forward" : "turn-backward";
-      update();
+    function move(delta, leaf = null) {
+      if (!canMove(delta)) return;
+      pageNumber = adjacentPosition(pageNumber, pdf.numPages, single(), hasCover, delta);
+      turning = true;
+      update(delta, leaf);
     }
     byId("title").textContent = payload.title;
     byId("message").textContent = "Your book is ready to read, even offline.";
@@ -402,9 +694,7 @@ async function offlineReader(payload) {
     byId("next").onclick = () => move(1);
     byId("slider").oninput = (event) => { pageNumber = Number(event.target.value); update(); };
     document.addEventListener("keydown", (event) => { if (event.key === "ArrowRight") move(1); if (event.key === "ArrowLeft") move(-1); });
-    let startX = 0;
-    byId("pages").addEventListener("touchstart", (event) => { startX = event.changedTouches[0].clientX; }, { passive: true });
-    byId("pages").addEventListener("touchend", (event) => { const delta = event.changedTouches[0].clientX - startX; if (Math.abs(delta) > 50) move(delta < 0 ? 1 : -1); }, { passive: true });
+    installPageSwipe(frame, { canTurn: canMove, getLeaf: (direction) => leafFor(frame.querySelector(".offline-spread.current"), direction), turn: move });
     let resize;
     addEventListener("resize", () => { clearTimeout(resize); resize = setTimeout(update, 100); });
     update();
@@ -423,10 +713,10 @@ async function exportFlipbook() {
       fetch("/assets/pdf.worker.min.mjs").then((r) => { if (!r.ok) throw new Error("Could not prepare the reader."); return r.arrayBuffer(); }),
       book.blob.arrayBuffer(),
     ]);
-    const payload = JSON.stringify({ title: book.title, page: currentPage, library: toBase64(new Uint8Array(library)), worker: toBase64(new Uint8Array(worker)), pdf: toBase64(new Uint8Array(pdf)) }).replace(/</g, "\\u003c");
+    const payload = JSON.stringify({ title: book.title, page: currentPage, cover: book.customCover || null, library: toBase64(new Uint8Array(library)), worker: toBase64(new Uint8Array(worker)), pdf: toBase64(new Uint8Array(pdf)) }).replace(/</g, "\\u003c");
     const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ReadRoom flipbook</title><style>
-      *{box-sizing:border-box}body{margin:0;color:#203c2f;background:#e9ece3;font:14px system-ui,sans-serif}header{height:66px;padding:0 5vw;background:#fbfcf8;display:flex;align-items:center;justify-content:space-between;gap:15px}header strong{font:23px Georgia,serif}header span{color:#a0755c;font-size:10px;letter-spacing:1px}main{height:calc(100dvh - 130px);padding:20px;display:flex;align-items:center;justify-content:center;gap:20px}#pages{height:100%;width:min(82vw,1040px);display:flex;align-items:center;justify-content:center;perspective:1800px}.page{display:flex;align-items:center;justify-content:center;background:#fbfaf5;box-shadow:0 15px 32px #263c2c22;transform-origin:center}.page canvas{display:block;max-width:100%;max-height:100%}.left{transform-origin:right}.right{transform-origin:left}.turn-forward .right{animation:f .4s ease}.turn-backward .left{animation:b .4s ease}@keyframes f{from{transform:rotateY(-70deg);opacity:.5}}@keyframes b{from{transform:rotateY(70deg);opacity:.5}}button{border:1px solid #c7d3c6;background:#f8faf5;border-radius:50%;width:38px;height:38px;color:#45614d;font-size:24px;cursor:pointer;flex:none}button:disabled{opacity:.3}footer{height:64px;display:flex;align-items:center;gap:15px;padding:0 8vw;background:#fbfcf8;color:#71877a;font-size:10px;letter-spacing:1px}footer input{flex:1;accent-color:#6c9073}#message{position:absolute;top:72px;left:5vw;color:#8c9e90;font-size:10px}@media(max-width:650px){main{padding:30px 5px 12px;gap:5px}#pages{width:calc(100% - 65px)}button{width:28px;height:28px;font-size:18px}header strong{font-size:18px}}
-      </style></head><body><header><strong id="title"></strong><span>READROOM · OFFLINE</span></header><div id="message">Opening your book…</div><main><button id="previous" aria-label="Previous page">‹</button><div id="pages"></div><button id="next" aria-label="Next page">›</button></main><footer><input type="range" id="slider" min="1" value="1" aria-label="Choose page"><span id="count"></span></footer><script type="module">(${offlineReader.toString()})(${payload});</scr` + `ipt></body></html>`;
+      *{box-sizing:border-box}body{margin:0;color:#203c2f;background:#e9ece3;font:14px system-ui,sans-serif}header{height:66px;padding:0 5vw;background:#fbfcf8;display:flex;align-items:center;justify-content:space-between;gap:15px}header strong{font:23px Georgia,serif}header span{color:#a0755c;font-size:10px;letter-spacing:1px}main{height:calc(100dvh - 130px);padding:20px;display:flex;align-items:center;justify-content:center;gap:20px}#pages{position:relative;isolation:isolate;height:100%;width:min(82vw,1040px);perspective:1800px;touch-action:pan-y pinch-zoom}.offline-spread{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;transform-style:preserve-3d}.page{display:flex;align-items:center;justify-content:center;background:#fbfaf5;box-shadow:0 15px 32px #263c2c22;backface-visibility:hidden;will-change:transform,opacity}.page canvas,.page img{display:block;max-width:100%;max-height:100%}.page img{width:100%;height:100%;object-fit:contain}.left{transform-origin:right}.right{transform-origin:left}.is-swiping{cursor:grabbing;user-select:none}button{border:1px solid #c7d3c6;background:#f8faf5;border-radius:50%;width:38px;height:38px;color:#45614d;font-size:24px;cursor:pointer;flex:none}button:disabled{opacity:.3}footer{height:64px;display:flex;align-items:center;gap:15px;padding:0 8vw;background:#fbfcf8;color:#71877a;font-size:10px;letter-spacing:1px}footer input{flex:1;accent-color:#6c9073}#message{position:absolute;top:72px;left:5vw;color:#8c9e90;font-size:10px}@media(max-width:650px){main{padding:30px 5px 12px;gap:5px}#pages{width:calc(100% - 65px)}button{width:28px;height:28px;font-size:18px}header strong{font-size:18px}}
+      </style></head><body><header><strong id="title"></strong><span>READROOM · OFFLINE</span></header><div id="message">Opening your book…</div><main><button id="previous" aria-label="Previous page">‹</button><div id="pages"></div><button id="next" aria-label="Next page">›</button></main><footer><input type="range" id="slider" min="1" value="1" aria-label="Choose page"><span id="count"></span></footer><script type="module">const spreadStart = ${spreadStart.toString()}; const pagesFor = ${pagesFor.toString()}; const adjacentPosition = ${adjacentPosition.toString()}; const installPageSwipe = ${installPageSwipe.toString()}; (${offlineReader.toString()})(${payload});</scr` + `ipt></body></html>`;
     saveFile(new Blob([html], { type: "text/html;charset=utf-8" }), `${safeFilename(book.title)} - ReadRoom.html`);
     $(".download-menu").open = false;
     notify("Flipbook downloaded. Open the HTML file in a browser to read offline.");
@@ -441,6 +731,10 @@ $("[data-close-dialog]").addEventListener("click", () => { if (!busy) dialog.clo
 dialog.addEventListener("cancel", (event) => { if (busy) event.preventDefault(); });
 $("#tab-file").addEventListener("click", () => selectTab("file"));
 $("#tab-link").addEventListener("click", () => selectTab("link"));
+$("#cover-close").addEventListener("click", () => coverDialog.close());
+$("#cover-choose").addEventListener("click", () => $("#cover-input").click());
+$("#cover-input").addEventListener("change", (event) => updateCover(event.target.files[0]));
+$("#cover-reset").addEventListener("click", resetCover);
 $("#file-input").addEventListener("change", (event) => handleFile(event.target.files[0]));
 $("#link-form").addEventListener("submit", handleLink);
 const dropZone = $("#drop-zone");
@@ -461,9 +755,13 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "ArrowRight") { event.preventDefault(); movePage(1); }
   if (event.key === "ArrowLeft") { event.preventDefault(); movePage(-1); }
 });
-let touchStartX = 0;
-$("#book-frame").addEventListener("touchstart", (event) => { touchStartX = event.changedTouches[0].clientX; }, { passive: true });
-$("#book-frame").addEventListener("touchend", (event) => { const delta = event.changedTouches[0].clientX - touchStartX; if (Math.abs(delta) > 50) movePage(delta < 0 ? 1 : -1); }, { passive: true });
+installPageSwipe($("#book-frame"), {
+  canTurn: canMove,
+  getLeaf: (direction) => pageLeaf($("#page-spread"), direction),
+  turn: movePage,
+  showPreview: showSwipePreview,
+  clearPreview: clearSwipePreview,
+});
 let resizeTimer;
 addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (currentPdf) renderPages(); }, 120); });
 renderLibrary();
