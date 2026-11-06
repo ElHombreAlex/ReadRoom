@@ -1,2 +1,4 @@
 dist/
+data/
+.readroom-library-test-*/
 site.tar.gz

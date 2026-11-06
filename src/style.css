@@ -14,6 +14,10 @@ dialog{width:min(510px,calc(100% - 32px));padding:32px;border:0;border-radius:9p
 
 /* Covers and shelf progress */
 .book-card-actions{display:flex;align-items:center;gap:8px;flex:none}
+.shelf-sync{display:flex;align-items:center;gap:15px;padding-bottom:14px}
+.shelf-sync .shelf-hint{padding:0}
+#refresh-shelf{border:0;background:none;padding:2px 0;color:#6c8874;font-size:10px;font-weight:700}
+#refresh-shelf:hover{color:#bd7259}
 .cover-action{border:0;background:none;padding:2px 0;color:#8c9b8f;font-size:10px;font-weight:700;white-space:nowrap}
 .cover-action:hover{color:#b45a4b}
 .book-meta{display:flex;justify-content:space-between;gap:7px;margin:7px 0 7px}

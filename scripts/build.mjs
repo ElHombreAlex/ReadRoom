@@ -15,7 +15,8 @@ const inputs = {
 const assets = {};
 for (const [key, [file, type]] of Object.entries(inputs)) assets[key] = { type, body: await readFile(path.join(root, file), "utf8") };
 const worker = await readFile(path.join(root, "worker/index.js"), "utf8");
-const output = worker.replace("__READROOM_ASSETS__", () => JSON.stringify(assets));
+const library = await readFile(path.join(root, "worker/library.js"), "utf8");
+const output = library + "\n" + worker.replace("__READROOM_ASSETS__", () => JSON.stringify(assets));
 await mkdir(path.join(root, "dist/server"), { recursive: true });
 await mkdir(path.join(root, "dist/.openai"), { recursive: true });
 await writeFile(path.join(root, "dist/server/index.js"), output);

@@ -8,12 +8,7 @@ const $ = (selector) => document.querySelector(selector);
 const dialog = $("#import-dialog");
 const status = $("#import-status");
 const coverDialog = $("#cover-dialog");
-const dbPromise = new Promise((resolve, reject) => {
-  const request = indexedDB.open("readroom-library", 1);
-  request.onupgradeneeded = () => request.result.createObjectStore("books", { keyPath: "id" });
-  request.onsuccess = () => resolve(request.result);
-  request.onerror = () => reject(request.error);
-});
+let legacyDbPromise;
 let currentBook = null;
 let currentPdf = null;
 let currentPage = 1;
@@ -27,9 +22,18 @@ let previewVersion = 0;
 let busy = false;
 let saveTimer;
 let toastTimer;
+let pendingProgress = null;
+let progressQueue = Promise.resolve();
+let serverLibraryId = null;
 
-function databaseRequest(mode, operation) {
-  return dbPromise.then((db) => new Promise((resolve, reject) => {
+function legacyDatabaseRequest(mode, operation) {
+  if (!legacyDbPromise) legacyDbPromise = new Promise((resolve, reject) => {
+    const request = indexedDB.open("readroom-library", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("books", { keyPath: "id" });
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  return legacyDbPromise.then((db) => new Promise((resolve, reject) => {
     const transaction = db.transaction("books", mode);
     const request = operation(transaction.objectStore("books"));
     transaction.oncomplete = () => resolve(request.result);
@@ -37,9 +41,90 @@ function databaseRequest(mode, operation) {
     transaction.onabort = () => reject(transaction.error || new Error("Storage was interrupted."));
   }));
 }
-const getBooks = () => databaseRequest("readonly", (store) => store.getAll());
-const saveBook = (book) => databaseRequest("readwrite", (store) => store.put(book));
-const deleteBook = (id) => databaseRequest("readwrite", (store) => store.delete(id));
+
+class LibraryRequestError extends Error {
+  constructor(message, status) { super(message); this.status = status; }
+}
+async function libraryRequest(url, options = {}) {
+  const response = await fetch(url, { cache: "no-store", ...options });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new LibraryRequestError(body.error || "Could not reach your server library.", response.status);
+  }
+  return response;
+}
+async function libraryJson(url, options = {}) {
+  const response = await libraryRequest(url, options);
+  return response.status === 204 ? null : response.json();
+}
+const bookUrl = (id) => `/api/books/${encodeURIComponent(id)}`;
+const getBooks = async () => { const library = await libraryJson("/api/books"); serverLibraryId = library.libraryId; return library.books; };
+const deleteBook = (id) => libraryJson(bookUrl(id), { method: "DELETE" });
+async function putBookBytes(url, blob, type) {
+  return libraryJson(url, { method: "PUT", headers: { "Content-Type": type }, body: blob });
+}
+async function imageBlob(source) {
+  const response = await fetch(source);
+  if (!response.ok) throw new Error("Could not read the cover image.");
+  return response.blob();
+}
+async function addBookToServer(book) {
+  const base = bookUrl(book.id);
+  try {
+    await putBookBytes(`${base}/file`, book.blob, "application/pdf");
+    if (book.cover) await putBookBytes(`${base}/cover`, await imageBlob(book.cover), "image/jpeg");
+    if (book.customCover) await putBookBytes(`${base}/custom-cover`, await imageBlob(book.customCover), "image/jpeg");
+    const metadata = { title: book.title, pageCount: book.pageCount, lastPage: book.lastPage, lastVisiblePage: book.lastVisiblePage, lastReadAt: book.lastReadAt, addedAt: book.addedAt, hasCustomCover: Boolean(book.customCover) };
+    return await libraryJson(base, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(metadata) });
+  } catch (error) {
+    if (error.status === 409) {
+      try { return await libraryJson(base); } catch { /* The upload may still be in progress. */ }
+    }
+    throw error;
+  }
+}
+function scheduleProgress(book, onlyIfUnread = false) {
+  pendingProgress = { id: book.id, lastPage: book.lastPage, lastVisiblePage: book.lastVisiblePage, onlyIfUnread };
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(flushProgress, 200);
+}
+function flushProgress() {
+  clearTimeout(saveTimer);
+  if (pendingProgress) {
+    const update = pendingProgress;
+    pendingProgress = null;
+    progressQueue = progressQueue.then(() => libraryJson(`${bookUrl(update.id)}/progress`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(update) }))
+      .catch(() => notify("Could not save your reading position to the server."));
+  }
+  return progressQueue;
+}
+
+async function migrateLegacyBooks(serverBooks) {
+  let oldBooks;
+  try { oldBooks = await legacyDatabaseRequest("readonly", (store) => store.getAll()); }
+  catch { return; }
+  const libraryId = serverLibraryId;
+  if (!libraryId) return;
+  const remaining = oldBooks.filter((book) => !book.migratedLibraryIds?.includes(libraryId) && book.blob);
+  if (!remaining.length) return;
+  notify("Moving your existing books to the server…");
+  const existing = new Set(serverBooks.map((book) => book.id));
+  let moved = 0;
+  let failed = 0;
+  for (const book of remaining) {
+    try {
+      if (!existing.has(book.id)) { await addBookToServer(book); moved++; }
+      await legacyDatabaseRequest("readwrite", (store) => store.put({ ...book, migratedLibraryIds: [...new Set([...(book.migratedLibraryIds || []), libraryId])] }));
+    } catch (error) {
+      if (error.status === 410) {
+        await legacyDatabaseRequest("readwrite", (store) => store.put({ ...book, migratedLibraryIds: [...new Set([...(book.migratedLibraryIds || []), libraryId])] })).catch(() => {});
+      } else { failed++; }
+    }
+  }
+  await renderLibrary();
+  if (failed) notify("Some existing books could not be moved. Refresh this device to retry; the original copies are still here.");
+  else if (moved) notify(`${moved} ${moved === 1 ? "book is" : "books are"} now on your server.`);
+}
 
 function notify(message) {
   const toast = $("#toast");
@@ -78,6 +163,15 @@ function safeFilename(value) {
 }
 function titleFromName(name) {
   return safeFilename(name.replace(/\.pdf$/i, "").replace(/[_-]+/g, " "));
+}
+function createBookId() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  // randomUUID requires HTTPS; getRandomValues also works for a LAN HTTP server.
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 function deviceName() {
   const ua = navigator.userAgent;
@@ -170,7 +264,8 @@ async function renderLibrary() {
       card.append(cover, info, meta, track);
       grid.append(card);
     }
-  } catch { notify("Your bookshelf is unavailable. Enable browser storage and try again."); }
+    return books;
+  } catch { notify("Your server library is unavailable. Check that ReadRoom is running and try again."); return null; }
 }
 
 function openCoverEditor(book) {
@@ -211,9 +306,7 @@ async function updateCover(file) {
   message.textContent = "Preparing your cover…";
   try {
     const customCover = await prepareCoverImage(file);
-    const updated = { ...coverBook, customCover };
-    if (!updated.lastReadAt && (updated.lastPage || 1) <= 1) updated.lastPage = 0;
-    await saveBook(updated);
+    const updated = await putBookBytes(`${bookUrl(coverBook.id)}/custom-cover`, await imageBlob(customCover), "image/jpeg");
     coverDialog.close();
     await renderLibrary();
     notify(`Cover updated for “${updated.title}”.`);
@@ -223,11 +316,8 @@ async function updateCover(file) {
 
 async function resetCover() {
   if (!coverBook) return;
-  const updated = { ...coverBook };
-  delete updated.customCover;
-  if (updated.lastPage === 0) updated.lastPage = 1;
   try {
-    await saveBook(updated);
+    await libraryJson(`${bookUrl(coverBook.id)}/custom-cover`, { method: "DELETE" });
     coverDialog.close();
     await renderLibrary();
     notify("Original PDF cover restored.");
@@ -260,11 +350,10 @@ async function importBlob(blob, name) {
   let pdf;
   try {
     pdf = await loading.promise;
-    showStatus("Making a cover and adding your book…");
+    showStatus("Making a cover and saving your book to the server…");
     const cover = await createCover(pdf);
-    const book = { id: crypto.randomUUID(), title: titleFromName(name), blob, cover, pageCount: pdf.numPages, lastPage: 1, addedAt: Date.now() };
-    await saveBook(book);
-    return book;
+    const book = { id: createBookId(), title: titleFromName(name), blob, cover, pageCount: pdf.numPages, lastPage: 1, addedAt: Date.now() };
+    return await addBookToServer(book);
   } finally { if (pdf) await pdf.destroy(); else await loading.destroy(); }
 }
 
@@ -312,15 +401,20 @@ async function handleLink(event) {
 async function openBook(book) {
   try {
     notify("Opening your book…");
-    currentBook = book;
     pageCache.clear();
-    const data = new Uint8Array(await book.blob.arrayBuffer());
+    const [fresh, fileResponse] = await Promise.all([libraryJson(bookUrl(book.id)), libraryRequest(`${bookUrl(book.id)}/file`)]);
+    const blob = await fileResponse.blob();
+    book = { ...fresh, blob };
+    currentBook = book;
+    const data = new Uint8Array(await blob.arrayBuffer());
     currentPdf = await pdfjs.getDocument({ data, isEvalSupported: false }).promise;
     const minimum = book.customCover ? 0 : 1;
     currentPage = Math.max(minimum, Math.min(Number.isFinite(book.lastPage) ? book.lastPage : 1, currentPdf.numPages));
     book.lastVisiblePage = lastVisiblePage(currentPage, currentPdf.numPages, isSinglePage(), Boolean(book.customCover));
-    book.lastReadAt = Date.now();
-    saveBook(book).catch(() => notify("Could not save your reading position."));
+    if (!book.lastReadAt) {
+      book.lastReadAt = Date.now();
+      scheduleProgress(book, true);
+    }
     $("#library-view").hidden = true;
     $("#reader-view").hidden = false;
     $("#reader-book-title").textContent = book.title;
@@ -525,9 +619,7 @@ function setPage(page, direction = "", leaf = null) {
   currentBook.lastPage = currentPage;
   currentBook.lastVisiblePage = lastVisiblePage(currentPage, currentPdf.numPages, isSinglePage(), Boolean(currentBook.customCover));
   currentBook.lastReadAt = Date.now();
-  const book = currentBook;
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => saveBook(book).catch(() => notify("Could not save your reading position.")), 200);
+  scheduleProgress(currentBook);
 }
 function movePage(delta, leaf = null) {
   if (!canMove(delta)) return;
@@ -541,8 +633,7 @@ async function closeBook() {
   pageCache.clear();
   clearSwipePreview();
   turnInProgress = false;
-  clearTimeout(saveTimer);
-  if (currentBook) await saveBook(currentBook).catch(() => notify("Could not save your reading position."));
+  await flushProgress();
   if (currentPdf) await currentPdf.destroy();
   currentPdf = null;
   currentBook = null;
@@ -708,12 +799,14 @@ async function exportFlipbook() {
   button.disabled = true;
   notify("Preparing your offline flipbook…");
   try {
-    const [library, worker, pdf] = await Promise.all([
+    const [library, worker, pdf, cover] = await Promise.all([
       fetch("/assets/pdf.min.mjs").then((r) => { if (!r.ok) throw new Error("Could not prepare the reader."); return r.arrayBuffer(); }),
       fetch("/assets/pdf.worker.min.mjs").then((r) => { if (!r.ok) throw new Error("Could not prepare the reader."); return r.arrayBuffer(); }),
       book.blob.arrayBuffer(),
+      book.customCover ? libraryRequest(book.customCover).then((r) => r.arrayBuffer()) : null,
     ]);
-    const payload = JSON.stringify({ title: book.title, page: currentPage, cover: book.customCover || null, library: toBase64(new Uint8Array(library)), worker: toBase64(new Uint8Array(worker)), pdf: toBase64(new Uint8Array(pdf)) }).replace(/</g, "\\u003c");
+    const coverData = cover ? `data:image/jpeg;base64,${toBase64(new Uint8Array(cover))}` : null;
+    const payload = JSON.stringify({ title: book.title, page: currentPage, cover: coverData, library: toBase64(new Uint8Array(library)), worker: toBase64(new Uint8Array(worker)), pdf: toBase64(new Uint8Array(pdf)) }).replace(/</g, "\\u003c");
     const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ReadRoom flipbook</title><style>
       *{box-sizing:border-box}body{margin:0;color:#203c2f;background:#e9ece3;font:14px system-ui,sans-serif}header{height:66px;padding:0 5vw;background:#fbfcf8;display:flex;align-items:center;justify-content:space-between;gap:15px}header strong{font:23px Georgia,serif}header span{color:#a0755c;font-size:10px;letter-spacing:1px}main{height:calc(100dvh - 130px);padding:20px;display:flex;align-items:center;justify-content:center;gap:20px}#pages{position:relative;isolation:isolate;height:100%;width:min(82vw,1040px);perspective:1800px;touch-action:pan-y pinch-zoom}.offline-spread{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;transform-style:preserve-3d}.page{display:flex;align-items:center;justify-content:center;background:#fbfaf5;box-shadow:0 15px 32px #263c2c22;backface-visibility:hidden;will-change:transform,opacity}.page canvas,.page img{display:block;max-width:100%;max-height:100%}.page img{width:100%;height:100%;object-fit:contain}.left{transform-origin:right}.right{transform-origin:left}.is-swiping{cursor:grabbing;user-select:none}button{border:1px solid #c7d3c6;background:#f8faf5;border-radius:50%;width:38px;height:38px;color:#45614d;font-size:24px;cursor:pointer;flex:none}button:disabled{opacity:.3}footer{height:64px;display:flex;align-items:center;gap:15px;padding:0 8vw;background:#fbfcf8;color:#71877a;font-size:10px;letter-spacing:1px}footer input{flex:1;accent-color:#6c9073}#message{position:absolute;top:72px;left:5vw;color:#8c9e90;font-size:10px}@media(max-width:650px){main{padding:30px 5px 12px;gap:5px}#pages{width:calc(100% - 65px)}button{width:28px;height:28px;font-size:18px}header strong{font-size:18px}}
       </style></head><body><header><strong id="title"></strong><span>READROOM · OFFLINE</span></header><div id="message">Opening your book…</div><main><button id="previous" aria-label="Previous page">‹</button><div id="pages"></div><button id="next" aria-label="Next page">›</button></main><footer><input type="range" id="slider" min="1" value="1" aria-label="Choose page"><span id="count"></span></footer><script type="module">const spreadStart = ${spreadStart.toString()}; const pagesFor = ${pagesFor.toString()}; const adjacentPosition = ${adjacentPosition.toString()}; const installPageSwipe = ${installPageSwipe.toString()}; (${offlineReader.toString()})(${payload});</scr` + `ipt></body></html>`;
@@ -764,4 +857,6 @@ installPageSwipe($("#book-frame"), {
 });
 let resizeTimer;
 addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (currentPdf) renderPages(); }, 120); });
-renderLibrary();
+$("#refresh-shelf").addEventListener("click", () => renderLibrary());
+addEventListener("focus", () => { if (!currentPdf && !dialog.open && !coverDialog.open) renderLibrary(); });
+renderLibrary().then((books) => { if (books) migrateLegacyBooks(books); });

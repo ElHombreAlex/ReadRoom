@@ -3,12 +3,16 @@ import { request as httpsRequest } from "node:https";
 import { lookup } from "node:dns";
 import { Readable } from "node:stream";
 import { spawnSync } from "node:child_process";
+import { FileBucket } from "./file-bucket.mjs";
+import path from "node:path";
 
 const build = spawnSync(process.execPath, ["scripts/build.mjs"], { stdio: "inherit" });
 if (build.status) process.exit(build.status);
 const { default: worker, isPublicIPv4, isPublicIPv6 } = await import("../dist/server/index.js");
 const port = Number(process.env.PORT || 3000);
 const host = process.env.HOST || "0.0.0.0";
+const dataDirectory = path.resolve(process.env.READROOM_DATA_DIR || "data");
+const bucket = new FileBucket(dataDirectory);
 
 // Resolve and validate inside the actual connection's lookup callback, preventing
 // a host from swapping to a private IP between validation and connection.
@@ -56,7 +60,7 @@ createHttpServer(async (incoming, outgoing) => {
       init.duplex = "half";
     }
     const request = new Request(`http://localhost:${port}${incoming.url}`, init);
-    const response = await worker.fetch(request, { pinnedDns: true, outboundFetch: pinnedFetch });
+    const response = await worker.fetch(request, { pinnedDns: true, outboundFetch: pinnedFetch, BUCKET: bucket });
     outgoing.writeHead(response.status, Object.fromEntries(response.headers));
     if (response.body) Readable.fromWeb(response.body).pipe(outgoing); else outgoing.end();
   } catch (error) {
@@ -64,4 +68,4 @@ createHttpServer(async (incoming, outgoing) => {
     if (!outgoing.headersSent) outgoing.writeHead(500);
     outgoing.end("Unable to serve the request.");
   }
-}).listen(port, host, () => console.log(`ReadRoom is ready on http://${host}:${port}`));
+}).listen(port, host, () => console.log(`ReadRoom is ready on http://${host}:${port} (library: ${dataDirectory})`));

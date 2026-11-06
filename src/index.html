@@ -49,7 +49,7 @@
 
       <section class="shelf-section" id="shelf" aria-labelledby="shelf-title">
         <div class="section-top"><div><div class="eyebrow shelf-eyebrow"><span class="eyebrow-line"></span> YOUR PERSONAL COLLECTION</div><h2 id="shelf-title">The bookshelf<span class="title-dot">.</span></h2><p>All your good reads, in one good place.</p></div><div class="shelf-count"><span id="book-count">0</span> <span id="book-count-label">BOOKS</span></div></div>
-        <div class="shelf-toolbar"><div class="shelf-tab">ALL BOOKS <span id="tab-count">0</span></div><span class="shelf-hint">Saved on this device</span></div>
+        <div class="shelf-toolbar"><div class="shelf-tab">ALL BOOKS <span id="tab-count">0</span></div><div class="shelf-sync"><span class="shelf-hint">Saved on your server</span><button id="refresh-shelf" type="button">Refresh</button></div></div>
         <div class="books-grid" id="books-grid"></div>
         <div class="empty-shelf" id="empty-shelf"><div class="empty-illustration"><span></span><span></span><span></span><span></span></div><div><h3>Your next favorite goes here.</h3><p>Add a PDF or paste a link and we’ll save it to your shelf.</p><button class="empty-link" data-open-import><svg><use href="#i-plus"/></svg> Add a book</button></div></div>
       </section>
@@ -63,14 +63,14 @@
     <div id="panel-file" role="tabpanel" aria-labelledby="tab-file"><label class="drop-zone" id="drop-zone" for="file-input"><span class="drop-icon"><svg><use href="#i-file"/></svg></span><strong>Choose a PDF to bring in</strong><span>or drag and drop it here</span><span class="file-limit">PDF ONLY · UP TO 32 MB</span></label><input id="file-input" type="file" accept="application/pdf,.pdf" hidden></div>
     <div id="panel-link" role="tabpanel" aria-labelledby="tab-link" hidden><form id="link-form"><label class="input-label" for="pdf-url">PDF LINK</label><div class="link-input-wrap"><svg><use href="#i-link"/></svg><input id="pdf-url" type="url" inputmode="url" placeholder="https://example.com/your-book.pdf" required></div><p class="field-note">Paste a direct link to a PDF. ReadRoom fetches it for you.</p><button class="button button-dark submit-link" type="submit">Add to my shelf <svg><use href="#i-arrow"/></svg></button></form></div>
     <div id="import-status" class="import-status" role="status" aria-live="polite" hidden></div>
-    <div class="dialog-foot"><span>✳</span> Your shelf stays in this browser on this device.</div>
+    <div class="dialog-foot"><span>✳</span> Saved on your server, ready on your other devices.</div>
   </dialog>
 
   <dialog id="cover-dialog" aria-labelledby="cover-dialog-title">
     <div class="dialog-head"><div><div class="eyebrow"><span class="eyebrow-line"></span> MAKE IT YOURS</div><h2 id="cover-dialog-title">Choose a cover<span class="title-dot">.</span></h2><p id="cover-book-name"></p></div><button class="icon-button dialog-close" id="cover-close" aria-label="Close"><svg><use href="#i-close"/></svg></button></div>
     <div class="cover-editor"><div class="cover-preview"><img id="cover-preview-image" alt="Current book cover"></div><div class="cover-editor-copy"><p>Your image becomes the first page of your flipbook and appears on your shelf.</p><button id="cover-choose" type="button" class="button button-dark cover-choose"><svg><use href="#i-image"/></svg> Choose an image</button><input id="cover-input" type="file" accept="image/png,image/jpeg,image/webp" hidden><button id="cover-reset" class="cover-reset" type="button">Use the PDF’s original cover</button><span class="cover-formats">JPG, PNG OR WEBP · UP TO 12 MB</span></div></div>
     <div id="cover-status" class="import-status" role="status" aria-live="polite" hidden></div>
-    <div class="dialog-foot"><span>✳</span> Your image stays on this device.</div>
+    <div class="dialog-foot"><span>✳</span> Your cover is saved with your book on the server.</div>
   </dialog>
 
   <section id="reader-view" class="reader" aria-label="Book reader" hidden>

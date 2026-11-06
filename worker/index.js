@@ -115,6 +115,7 @@ export { isPublicIPv4, isPublicIPv6, parseRemoteUrl };
 export default {
   async fetch(request, env = {}) {
     const url = new URL(request.url);
+    if (url.pathname === "/api/books" || url.pathname.startsWith("/api/books/")) return handleLibraryRequest(request, env);
     if (url.pathname === "/api/import") {
       if (request.method !== "POST") return json("Method not allowed.", 405);
       if (!/^application\/json(?:\s*;|\s*$)/i.test(request.headers.get("content-type") || "")) return json("Send JSON to import a PDF.", 415);
