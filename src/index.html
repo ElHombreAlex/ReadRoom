@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f3eb">
+  <meta name="description" content="A quieter place for your PDFs. Turn a document into a book and keep it on your own shelf.">
+  <title>ReadRoom — make room for reading</title>
+  <link rel="stylesheet" href="/assets/style.css?v=1">
+  <script type="module" src="/assets/app.js?v=1"></script>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" class="icon-defs" aria-hidden="true">
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+    <symbol id="i-left" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></symbol>
+    <symbol id="i-right" viewBox="0 0 24 24"><path d="m10 6 6 6-6 6"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13.5a4 4 0 0 0 5.7 0l2.8-2.8a4 4 0 0 0-5.7-5.7L11.2 6.6M14 10.5a4 4 0 0 0-5.7 0l-2.8 2.8a4 4 0 0 0 5.7 5.7l1.6-1.6"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7zM14 3v5h5M10 13h5m-5 4h5"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M5 18v3h14v-3"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M9 7V4h6v3m2 0-1 13H8L7 7m3 4v5m4-5v5"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"/></symbol>
+  </svg>
+
+  <div id="library-view">
+    <header class="site-header">
+      <a class="brand" href="/" aria-label="ReadRoom home"><span class="brand-mark"><span></span><span></span></span><span>read<span class="brand-room">room</span><span class="brand-period">.</span></span></a>
+      <div class="header-right"><span class="header-label">YOUR LITTLE READING SPACE</span><span class="header-divider"></span><span class="device-label"><span class="live-dot"></span><span id="device-name">Made for your device</span></span><button class="button button-dark header-add" data-open-import><svg><use href="#i-plus"/></svg><span>Add a book</span></button></div>
+    </header>
+
+    <main class="home-content">
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="hero-copy">
+          <div class="eyebrow"><span class="eyebrow-line"></span> A LITTLE SPACE FOR BIG STORIES</div>
+          <h1 id="hero-title">Make room<br>for <em>reading.</em></h1>
+          <p>Your PDFs deserve a better place to live. Turn them into beautiful, page-turning books and keep your favorites close.</p>
+          <div class="hero-actions"><button class="button button-dark button-large" data-open-import><svg><use href="#i-plus"/></svg><span id="hero-add-label">Add your first book</span></button><button class="text-button" id="open-link">Import a link <svg><use href="#i-arrow"/></svg></button></div>
+          <div class="hero-note"><span class="note-icon">✳</span> YOUR BOOKS, YOUR SPACE <span class="note-separator">/</span> NO ACCOUNT NEEDED</div>
+        </div>
+        <div class="hero-art" aria-hidden="true">
+          <div class="art-orbit orbit-one"></div><div class="art-orbit orbit-two"></div>
+          <div class="art-spark spark-one">✳</div><div class="art-spark spark-two">✦</div>
+          <div class="art-book"><div class="book-leaf book-leaf-left"><div class="leaf-label">A LITTLE SPACE</div><div class="leaf-rule"></div><div class="leaf-line w85"></div><div class="leaf-line w70"></div><div class="leaf-line w80"></div><div class="leaf-line w62"></div><div class="leaf-line w85"></div><div class="leaf-line w70"></div><div class="leaf-number">02</div></div><div class="book-leaf book-leaf-right"><div class="leaf-sun">✳</div><div class="leaf-heading">A page<br>at a time.</div><div class="leaf-rule"></div><div class="leaf-line w80"></div><div class="leaf-line w62"></div><div class="leaf-line w70"></div><div class="leaf-number">03</div></div></div>
+          <div class="art-caption"><span>01 / A BETTER WAY TO READ</span><span>✦</span></div>
+        </div>
+      </section>
+
+      <section class="shelf-section" id="shelf" aria-labelledby="shelf-title">
+        <div class="section-top"><div><div class="eyebrow shelf-eyebrow"><span class="eyebrow-line"></span> YOUR PERSONAL COLLECTION</div><h2 id="shelf-title">The bookshelf<span class="title-dot">.</span></h2><p>All your good reads, in one good place.</p></div><div class="shelf-count"><span id="book-count">0</span> <span id="book-count-label">BOOKS</span></div></div>
+        <div class="shelf-toolbar"><div class="shelf-tab">ALL BOOKS <span id="tab-count">0</span></div><span class="shelf-hint">Saved on this device</span></div>
+        <div class="books-grid" id="books-grid"></div>
+        <div class="empty-shelf" id="empty-shelf"><div class="empty-illustration"><span></span><span></span><span></span><span></span></div><div><h3>Your next favorite goes here.</h3><p>Add a PDF or paste a link and we’ll save it to your shelf.</p><button class="empty-link" data-open-import><svg><use href="#i-plus"/></svg> Add a book</button></div></div>
+      </section>
+    </main>
+    <footer class="site-footer"><span>READROOM <span class="footer-star">✳</span> A LITTLE SPACE FOR BIG STORIES</span><span>MADE FOR TAKING YOUR TIME.</span></footer>
+  </div>
+
+  <dialog id="import-dialog" aria-labelledby="dialog-title">
+    <div class="dialog-head"><div><div class="eyebrow"><span class="eyebrow-line"></span> YOUR NEXT GOOD READ</div><h2 id="dialog-title">Add a book<span class="title-dot">.</span></h2><p>Bring a PDF to life, one page at a time.</p></div><button class="icon-button dialog-close" data-close-dialog aria-label="Close"><svg><use href="#i-close"/></svg></button></div>
+    <div class="import-tabs" role="tablist" aria-label="Import method"><button id="tab-file" role="tab" aria-selected="true" aria-controls="panel-file">From your device</button><button id="tab-link" role="tab" aria-selected="false" aria-controls="panel-link">From a link</button></div>
+    <div id="panel-file" role="tabpanel" aria-labelledby="tab-file"><label class="drop-zone" id="drop-zone" for="file-input"><span class="drop-icon"><svg><use href="#i-file"/></svg></span><strong>Choose a PDF to bring in</strong><span>or drag and drop it here</span><span class="file-limit">PDF ONLY · UP TO 32 MB</span></label><input id="file-input" type="file" accept="application/pdf,.pdf" hidden></div>
+    <div id="panel-link" role="tabpanel" aria-labelledby="tab-link" hidden><form id="link-form"><label class="input-label" for="pdf-url">PDF LINK</label><div class="link-input-wrap"><svg><use href="#i-link"/></svg><input id="pdf-url" type="url" inputmode="url" placeholder="https://example.com/your-book.pdf" required></div><p class="field-note">Paste a direct link to a PDF. ReadRoom fetches it for you.</p><button class="button button-dark submit-link" type="submit">Add to my shelf <svg><use href="#i-arrow"/></svg></button></form></div>
+    <div id="import-status" class="import-status" role="status" aria-live="polite" hidden></div>
+    <div class="dialog-foot"><span>✳</span> Your shelf stays in this browser on this device.</div>
+  </dialog>
+
+  <section id="reader-view" class="reader" aria-label="Book reader" hidden>
+    <header class="reader-header"><button class="reader-back" id="back-to-shelf" aria-label="Back to shelf"><svg><use href="#i-left"/></svg><span>Back to shelf</span></button><div class="reader-title"><span>NOW READING</span><strong id="reader-book-title"></strong></div><div class="reader-actions"><button class="reader-icon" id="fullscreen-button" title="Full screen" aria-label="Full screen"><svg><use href="#i-expand"/></svg></button><details class="download-menu"><summary class="button button-dark" aria-label="Download options"><svg><use href="#i-download"/></svg><span>Download</span></summary><div class="download-popover"><button id="download-flipbook"><strong>Offline flipbook</strong><span>Page turns in one HTML file</span></button><button id="download-pdf"><strong>Original PDF</strong><span>Save the source document</span></button></div></details></div></header>
+    <div class="reader-stage"><div class="reader-kicker"><span class="live-dot"></span><span>YOUR READING SPACE</span></div><div class="book-area"><button class="page-arrow previous" id="prev-page" aria-label="Previous page"><svg><use href="#i-left"/></svg></button><div class="book-frame" id="book-frame"><div class="page-spread" id="page-spread"></div></div><button class="page-arrow next" id="next-page" aria-label="Next page"><svg><use href="#i-right"/></svg></button></div><p class="reader-tip" id="reader-tip">Use the arrows or swipe to turn a page</p></div>
+    <footer class="reader-footer"><div class="reader-footer-left"><span class="reader-mini-mark">✳</span><span>ONE PAGE AT A TIME</span></div><div class="reader-progress"><input type="range" id="page-slider" min="1" value="1" aria-label="Choose page"><div class="page-indicator"><label for="page-number">PAGE</label> <input id="page-number" type="number" min="1" value="1" aria-label="Page number"> <span>OF <span id="page-total">1</span></span></div></div><div class="reader-footer-right" id="reader-layout-label">AUTO FIT</div></footer>
+  </section>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>
