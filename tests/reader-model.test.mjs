@@ -1,6 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spreadStart, pagesFor, adjacentPosition, progressPercent, lastVisiblePage } from "../src/reader-model.js";
+import { isPhoneLayout, spreadStart, pagesFor, adjacentPosition, progressPercent, lastVisiblePage } from "../src/reader-model.js";
+
+test("phones use the mobile reader in portrait and landscape", () => {
+  const iphone = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)";
+  const androidPhone = "Mozilla/5.0 (Linux; Android 14; Mobile)";
+  assert.equal(isPhoneLayout(390, 844, iphone, true), true);
+  assert.equal(isPhoneLayout(844, 390, iphone, true), true);
+  assert.equal(isPhoneLayout(915, 412, androidPhone, true), true);
+  assert.equal(isPhoneLayout(390, 844, "desktop browser", false), true);
+  assert.equal(isPhoneLayout(1024, 768, "tablet", true), false);
+  assert.equal(isPhoneLayout(1200, 600, "desktop browser", false), false);
+});
 
 test("PDF-only spreads preserve the front cover and stop at the last page", () => {
   assert.deepEqual(pagesFor(1, 5, false, false), [null, 1]);

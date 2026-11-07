@@ -1,3 +1,9 @@
+// Keep phones in single-page mode in either orientation, including when the
+// landscape viewport is wider than the usual mobile breakpoint.
+export function isPhoneLayout(width, height, userAgent, coarsePointer) {
+  return width <= 650 || /iPhone|iPod|Android.*Mobile/i.test(userAgent) || (coarsePointer && Math.min(width, height) <= 650);
+}
+
 // Page 0 is an optional image cover; PDF pages remain numbered from 1.
 export function spreadStart(page, hasCover) {
   if (hasCover) return page <= 0 ? 0 : page % 2 === 0 ? page - 1 : page;

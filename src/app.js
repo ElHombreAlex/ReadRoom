@@ -1,5 +1,5 @@
 import * as pdfjs from "./pdf.min.mjs";
-import { spreadStart, pagesFor, adjacentPosition, progressPercent, lastVisiblePage } from "./reader-model.js";
+import { isPhoneLayout, spreadStart, pagesFor, adjacentPosition, progressPercent, lastVisiblePage } from "./reader-model.js";
 import { installPageSwipe } from "./swipe.js";
 
 pdfjs.GlobalWorkerOptions.workerSrc = "/assets/pdf.worker.min.mjs";
@@ -25,6 +25,7 @@ let toastTimer;
 let pendingProgress = null;
 let progressQueue = Promise.resolve();
 let serverLibraryId = null;
+let immersiveDismissed = false;
 
 function legacyDatabaseRequest(mode, operation) {
   if (!legacyDbPromise) legacyDbPromise = new Promise((resolve, reject) => {
@@ -180,8 +181,16 @@ function deviceName() {
   if (/Android/i.test(ua)) return /Mobile/i.test(ua) ? "MADE FOR ANDROID" : "MADE FOR YOUR TABLET";
   return "MADE FOR YOUR DESKTOP";
 }
+function isPhone() {
+  return isPhoneLayout(innerWidth, innerHeight, navigator.userAgent, matchMedia("(pointer: coarse)").matches);
+}
 function isSinglePage() {
-  return innerWidth <= 650 || (innerWidth < 1000 && innerHeight > innerWidth);
+  return isPhone() || (innerWidth < 1000 && innerHeight > innerWidth);
+}
+function setMobileImmersive(enabled, rerender = true) {
+  $("#reader-view").classList.toggle("reader-immersive", enabled);
+  $("#exit-immersive").hidden = !enabled;
+  if (rerender && currentPdf) renderPages();
 }
 function friendlyError(error) {
   if (error?.name === "PasswordException") return "This PDF is password-protected. Please use an unlocked copy.";
@@ -417,6 +426,9 @@ async function openBook(book) {
     }
     $("#library-view").hidden = true;
     $("#reader-view").hidden = false;
+    document.body.classList.add("reader-open");
+    immersiveDismissed = false;
+    setMobileImmersive(isPhone(), false);
     $("#reader-book-title").textContent = book.title;
     $("#page-total").textContent = currentPdf.numPages;
     $("#page-slider").max = currentPdf.numPages;
@@ -638,6 +650,8 @@ async function closeBook() {
   currentPdf = null;
   currentBook = null;
   $("#reader-view").hidden = true;
+  setMobileImmersive(false, false);
+  document.body.classList.remove("reader-open");
   $("#library-view").hidden = false;
   const spread = document.createElement("div");
   spread.id = "page-spread";
@@ -677,9 +691,11 @@ async function offlineReader(payload) {
     let pageNumber = Math.max(hasCover ? 0 : 1, Math.min(Number.isFinite(payload.page) ? payload.page : 1, pdf.numPages));
     let generation = 0;
     let turning = false;
+    let immersiveDismissed = false;
     const cache = new Map();
     const frame = byId("pages");
-    const single = () => innerWidth <= 650 || (innerWidth < 1000 && innerHeight > innerWidth);
+    const phone = () => isPhoneLayout(innerWidth, innerHeight, navigator.userAgent, matchMedia("(pointer: coarse)").matches);
+    const single = () => phone() || (innerWidth < 1000 && innerHeight > innerWidth);
     const displayed = () => single() ? pageNumber : spreadStart(pageNumber, hasCover);
     const canMove = (direction) => !turning && adjacentPosition(pageNumber, pdf.numPages, single(), hasCover, direction) !== displayed();
     const leafFor = (spread, direction) => {
@@ -768,6 +784,7 @@ async function offlineReader(payload) {
         setTimeout(async () => { for (const number of nearby) await raster(number, width, height).catch(() => {}); }, 50);
       } catch (error) {
         byId("message").textContent = error.message;
+        byId("message").classList.add("error");
         if (draggedLeaf) { draggedLeaf.style.transform = ""; draggedLeaf.style.opacity = ""; }
       } finally {
         if (version === generation) { turning = false; controls(); }
@@ -779,15 +796,24 @@ async function offlineReader(payload) {
       turning = true;
       update(delta, leaf);
     }
+    function setImmersive(enabled, rerender = true) {
+      document.body.classList.toggle("immersive", enabled);
+      byId("exit-immersive").hidden = !enabled;
+      byId("enter-immersive").hidden = enabled || !phone();
+      if (rerender) update();
+    }
     byId("title").textContent = payload.title;
     byId("message").textContent = "Your book is ready to read, even offline.";
     byId("previous").onclick = () => move(-1);
     byId("next").onclick = () => move(1);
     byId("slider").oninput = (event) => { pageNumber = Number(event.target.value); update(); };
+    byId("exit-immersive").onclick = () => { immersiveDismissed = true; setImmersive(false); byId("enter-immersive").focus(); };
+    byId("enter-immersive").onclick = () => { immersiveDismissed = false; setImmersive(true); byId("exit-immersive").focus(); };
     document.addEventListener("keydown", (event) => { if (event.key === "ArrowRight") move(1); if (event.key === "ArrowLeft") move(-1); });
     installPageSwipe(frame, { canTurn: canMove, getLeaf: (direction) => leafFor(frame.querySelector(".offline-spread.current"), direction), turn: move });
     let resize;
-    addEventListener("resize", () => { clearTimeout(resize); resize = setTimeout(update, 100); });
+    addEventListener("resize", () => { clearTimeout(resize); resize = setTimeout(() => { setImmersive(phone() && !immersiveDismissed, false); update(); }, 100); });
+    setImmersive(phone(), false);
     update();
   } catch (error) { byId("message").textContent = `Could not open this book: ${error.message}`; }
 }
@@ -809,7 +835,8 @@ async function exportFlipbook() {
     const payload = JSON.stringify({ title: book.title, page: currentPage, cover: coverData, library: toBase64(new Uint8Array(library)), worker: toBase64(new Uint8Array(worker)), pdf: toBase64(new Uint8Array(pdf)) }).replace(/</g, "\\u003c");
     const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ReadRoom flipbook</title><style>
       *{box-sizing:border-box}body{margin:0;color:#203c2f;background:#e9ece3;font:14px system-ui,sans-serif}header{height:66px;padding:0 5vw;background:#fbfcf8;display:flex;align-items:center;justify-content:space-between;gap:15px}header strong{font:23px Georgia,serif}header span{color:#a0755c;font-size:10px;letter-spacing:1px}main{height:calc(100dvh - 130px);padding:20px;display:flex;align-items:center;justify-content:center;gap:20px}#pages{position:relative;isolation:isolate;height:100%;width:min(82vw,1040px);perspective:1800px;touch-action:pan-y pinch-zoom}.offline-spread{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;transform-style:preserve-3d}.page{display:flex;align-items:center;justify-content:center;background:#fbfaf5;box-shadow:0 15px 32px #263c2c22;backface-visibility:hidden;will-change:transform,opacity}.page canvas,.page img{display:block;max-width:100%;max-height:100%}.page img{width:100%;height:100%;object-fit:contain}.left{transform-origin:right}.right{transform-origin:left}.is-swiping{cursor:grabbing;user-select:none}button{border:1px solid #c7d3c6;background:#f8faf5;border-radius:50%;width:38px;height:38px;color:#45614d;font-size:24px;cursor:pointer;flex:none}button:disabled{opacity:.3}footer{height:64px;display:flex;align-items:center;gap:15px;padding:0 8vw;background:#fbfcf8;color:#71877a;font-size:10px;letter-spacing:1px}footer input{flex:1;accent-color:#6c9073}#message{position:absolute;top:72px;left:5vw;color:#8c9e90;font-size:10px}@media(max-width:650px){main{padding:30px 5px 12px;gap:5px}#pages{width:calc(100% - 65px)}button{width:28px;height:28px;font-size:18px}header strong{font-size:18px}}
-      </style></head><body><header><strong id="title"></strong><span>READROOM · OFFLINE</span></header><div id="message">Opening your book…</div><main><button id="previous" aria-label="Previous page">‹</button><div id="pages"></div><button id="next" aria-label="Next page">›</button></main><footer><input type="range" id="slider" min="1" value="1" aria-label="Choose page"><span id="count"></span></footer><script type="module">const spreadStart = ${spreadStart.toString()}; const pagesFor = ${pagesFor.toString()}; const adjacentPosition = ${adjacentPosition.toString()}; const installPageSwipe = ${installPageSwipe.toString()}; (${offlineReader.toString()})(${payload});</scr` + `ipt></body></html>`;
+      [hidden]{display:none!important}.immersive-control{width:auto;height:40px;padding:0 13px;border-radius:20px;font:700 11px system-ui,sans-serif}.immersive #exit-immersive{position:fixed;top:max(10px,env(safe-area-inset-top));right:max(10px,env(safe-area-inset-right));z-index:4;background:rgba(251,252,248,.92);box-shadow:0 3px 12px #263c2c1a}.immersive{overflow:hidden;overscroll-behavior:none}.immersive header,.immersive footer,.immersive #message:not(.error){display:none}.immersive main{height:100vh;height:100dvh;padding:0;gap:0;overflow:hidden}.immersive #pages{width:100%;height:100%;touch-action:pinch-zoom}.immersive #previous,.immersive #next{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%)}.immersive #previous:focus-visible,.immersive #next:focus-visible{clip-path:none;width:44px;height:44px;top:50%;z-index:4}.immersive #previous:focus-visible{left:12px}.immersive #next:focus-visible{right:12px}.immersive #message.error{z-index:5;background:#fbfcf8;padding:10px}
+      </style></head><body><header><strong id="title"></strong><span>READROOM · OFFLINE</span><button class="immersive-control" id="enter-immersive" aria-label="Enter full screen" hidden>Full screen</button></header><button class="immersive-control" id="exit-immersive" aria-label="Exit full screen" hidden>Exit full screen</button><div id="message">Opening your book…</div><main><button id="previous" aria-label="Previous page">‹</button><div id="pages"></div><button id="next" aria-label="Next page">›</button></main><footer><input type="range" id="slider" min="1" value="1" aria-label="Choose page"><span id="count"></span></footer><script type="module">const isPhoneLayout = ${isPhoneLayout.toString()}; const spreadStart = ${spreadStart.toString()}; const pagesFor = ${pagesFor.toString()}; const adjacentPosition = ${adjacentPosition.toString()}; const installPageSwipe = ${installPageSwipe.toString()}; (${offlineReader.toString()})(${payload});</scr` + `ipt></body></html>`;
     saveFile(new Blob([html], { type: "text/html;charset=utf-8" }), `${safeFilename(book.title)} - ReadRoom.html`);
     $(".download-menu").open = false;
     notify("Flipbook downloaded. Open the HTML file in a browser to read offline.");
@@ -842,7 +869,19 @@ $("#page-number").addEventListener("change", (event) => setPage(Number(event.tar
 $("#page-number").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); setPage(Number(event.target.value) || 1); event.target.blur(); } });
 $("#download-pdf").addEventListener("click", () => { if (!currentBook) return; saveFile(currentBook.blob, `${safeFilename(currentBook.title)}.pdf`); $(".download-menu").open = false; });
 $("#download-flipbook").addEventListener("click", exportFlipbook);
-$("#fullscreen-button").addEventListener("click", () => { if (document.fullscreenElement) document.exitFullscreen(); else $("#reader-view").requestFullscreen?.(); });
+$("#fullscreen-button").addEventListener("click", () => {
+  if (isPhone()) {
+    immersiveDismissed = false;
+    setMobileImmersive(true);
+    $("#exit-immersive").focus();
+  } else if (document.fullscreenElement) document.exitFullscreen();
+  else $("#reader-view").requestFullscreen?.();
+});
+$("#exit-immersive").addEventListener("click", () => {
+  immersiveDismissed = true;
+  setMobileImmersive(false);
+  $("#fullscreen-button").focus();
+});
 document.addEventListener("keydown", (event) => {
   if (!currentPdf || /INPUT|TEXTAREA/.test(event.target.tagName)) return;
   if (event.key === "ArrowRight") { event.preventDefault(); movePage(1); }
@@ -856,7 +895,11 @@ installPageSwipe($("#book-frame"), {
   clearPreview: clearSwipePreview,
 });
 let resizeTimer;
-addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (currentPdf) renderPages(); }, 120); });
+addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => {
+  if (!currentPdf) return;
+  setMobileImmersive(isPhone() && !immersiveDismissed, false);
+  renderPages();
+}, 120); });
 $("#refresh-shelf").addEventListener("click", () => renderLibrary());
 addEventListener("focus", () => { if (!currentPdf && !dialog.open && !coverDialog.open) renderLibrary(); });
 renderLibrary().then((books) => { if (books) migrateLegacyBooks(books); });
