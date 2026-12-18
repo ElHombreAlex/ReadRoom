@@ -32,7 +32,7 @@ function contentType(request, expected) {
 }
 async function limitedBody(request, limit) {
   const advertised = Number(request.headers.get("content-length"));
-  if (Number.isFinite(advertised) && advertised > limit) throw new LibraryError("This file is too large.", 413);
+  if (Number.isFinite(advertised) && advertised > limit) throw new LibraryError(`That file is larger than the ${formatBytes(limit)} limit.`, 413);
   if (!request.body) throw new LibraryError("The request is empty.");
   const reader = request.body.getReader();
   const chunks = [];
