@@ -1,8 +1,20 @@
 // The build embeds the browser assets here, so the deployed Worker is a single file.
 const ASSETS = __READROOM_ASSETS__;
-const MAX_PDF_BYTES = 32 * 1024 * 1024;
+// Scanned books routinely exceed 32 MB, so the ceiling is generous by default and
+// can be changed with READROOM_MAX_PDF_BYTES instead of editing the source.
+const DEFAULT_MAX_PDF_BYTES = 200 * 1024 * 1024;
 const MAX_REDIRECTS = 4;
 const REQUEST_TIMEOUT_MS = 30000;
+
+function maxPdfBytes(env = {}) {
+  const configured = Number(env?.READROOM_MAX_PDF_BYTES);
+  return Number.isFinite(configured) && configured >= 1024 ? Math.floor(configured) : DEFAULT_MAX_PDF_BYTES;
+}
+
+function formatBytes(bytes) {
+  const megabytes = bytes / (1024 * 1024);
+  return megabytes >= 1024 ? `${Math.round(megabytes / 1024)} GB` : `${Math.round(megabytes)} MB`;
+}
 
 function json(message, status = 400) {
   return Response.json({ error: message }, { status, headers: { "Cache-Control": "no-store" } });
@@ -70,6 +82,7 @@ async function importPdf(request, env = {}) {
     body = JSON.parse(await new Blob(parts).text());
   } catch { return json("Enter a valid link to a PDF."); }
   if (typeof body?.url !== "string" || body.url.length > 4096) return json("Enter a valid link to a PDF.");
+  const limit = maxPdfBytes(env);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
@@ -87,7 +100,7 @@ async function importPdf(request, env = {}) {
       url = parseRemoteUrl(new URL(location, url).href);
     }
     if (!response.ok) throw new Error(`The PDF host returned an error (${response.status}).`);
-    if (Number(response.headers.get("content-length")) > MAX_PDF_BYTES) throw new Error("That PDF is larger than the 32 MB limit.");
+    if (Number(response.headers.get("content-length")) > limit) throw new Error(`That PDF is larger than the ${formatBytes(limit)} limit.`);
     if (!response.body) throw new Error("The PDF host returned an empty response.");
     const reader = response.body.getReader();
     const chunks = [];
@@ -96,9 +109,9 @@ async function importPdf(request, env = {}) {
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > MAX_PDF_BYTES) {
+      if (size > limit) {
         await reader.cancel();
-        throw new Error("That PDF is larger than the 32 MB limit.");
+        throw new Error(`That PDF is larger than the ${formatBytes(limit)} limit.`);
       }
       chunks.push(value);
     }

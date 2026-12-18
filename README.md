@@ -19,13 +19,13 @@ Or, with Node.js 24 or newer:
 npm start
 ```
 
-`PORT` defaults to `3000` and `HOST` defaults to `0.0.0.0`; set them as needed. `READROOM_DATA_DIR` chooses the library folder and defaults to `./data`. In Docker, `./data` is mounted at `/app/data`; create it before starting and ensure it is writable by the container's user (UID 1000). For development, `npm run dev` binds only to `127.0.0.1:4173`. The server builds the single-file Worker before starting, without installing npm packages.
+`PORT` defaults to `3000` and `HOST` defaults to `0.0.0.0`; set them as needed. `READROOM_DATA_DIR` chooses the library folder and defaults to `./data`. `READROOM_MAX_PDF_BYTES` sets the maximum import size in bytes and defaults to `209715200` (200 MB); the app reports the active limit, so changing it needs no rebuild. In Docker, `./data` is mounted at `/app/data`; create it before starting and ensure it is writable by the container's user (UID 1000). For development, `npm run dev` binds only to `127.0.0.1:4173`. The server builds the single-file Worker before starting, without installing npm packages.
 
 ReadRoom has no built-in login. Keep it on a trusted network, or put it behind an authenticated HTTPS reverse proxy before exposing it to the internet. If a proxy is used, preserve the original `Host` header.
 
 ## Use
 
-1. Select **Add a book** and choose a PDF, or select **Import a link** and enter a direct PDF URL. Files up to 32 MB are supported.
+1. Select **Add a book** and choose a PDF, or select **Import a link** and enter a direct PDF URL. Files up to 200 MB are supported by default; raise `READROOM_MAX_PDF_BYTES` for larger books. Very large books need enough memory in both the browser and the server, so they are best opened on a desktop.
 2. Select **Cover** below any book to choose a JPG, PNG, or WebP image. It appears on the shelf and as a front cover in the reader; the cover dialog can restore the PDF's original first page.
 3. Open a book from the shelf. Use the arrows, swipe or drag a page, keyboard arrow keys, or the page control. The reader displays one page on narrow screens and a spread on larger screens. Each shelf card shows the current page and progress through the PDF.
 4. Select **Download → Offline flipbook** to save a single HTML file containing the book, its custom cover, and reader. Open that file in a browser that supports local HTML and JavaScript. Some mobile file managers preview HTML rather than running it; a compatible local HTML viewer may be needed. **Original PDF** downloads the unmodified document.

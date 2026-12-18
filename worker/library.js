@@ -41,7 +41,7 @@ async function limitedBody(request, limit) {
     const { done, value } = await reader.read();
     if (done) break;
     length += value.byteLength;
-    if (length > limit) { await reader.cancel(); throw new LibraryError("This file is too large.", 413); }
+    if (length > limit) { await reader.cancel(); throw new LibraryError(`That file is larger than the ${formatBytes(limit)} limit.`, 413); }
     chunks.push(value);
   }
   if (!length) throw new LibraryError("The request is empty.");
@@ -133,7 +133,7 @@ async function handleLibraryRequest(request, env) {
     if (url.pathname === "/api/books") {
       if (request.method !== "GET") throw new LibraryError("Method not allowed.", 405);
       const [books, libraryId] = await Promise.all([listLibrary(bucket), libraryIdentity(bucket)]);
-      return libraryJson({ books, libraryId });
+      return libraryJson({ books, libraryId, maxPdfBytes: maxPdfBytes(env) });
     }
     const match = /^\/api\/books\/([^/]+)(?:\/(file|cover|custom-cover|progress))?$/.exec(url.pathname);
     if (!match || !BOOK_ID_PATTERN.test(match[1])) throw new LibraryError("Book not found.", 404);
@@ -143,7 +143,7 @@ async function handleLibraryRequest(request, env) {
       if (await bucket.head(bookKeys.tombstone(id))) throw new LibraryError("This book was removed from the shared shelf.", 410);
       if (await bucket.head(bookKeys.metadata(id))) throw new LibraryError("This book is already on the shelf.", 409);
       contentType(request, "application/pdf");
-      const file = await limitedBody(request, MAX_PDF_BYTES);
+      const file = await limitedBody(request, maxPdfBytes(env));
       if (!new TextDecoder().decode(await file.slice(0, 1024).arrayBuffer()).includes("%PDF-")) throw new LibraryError("This file is not a PDF.");
       await bucket.put(bookKeys.file(id), file, { httpMetadata: { contentType: "application/pdf" } });
       return libraryJson({ saved: true });

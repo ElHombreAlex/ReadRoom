@@ -60,7 +60,7 @@ createHttpServer(async (incoming, outgoing) => {
       init.duplex = "half";
     }
     const request = new Request(`http://localhost:${port}${incoming.url}`, init);
-    const response = await worker.fetch(request, { pinnedDns: true, outboundFetch: pinnedFetch, BUCKET: bucket });
+    const response = await worker.fetch(request, { pinnedDns: true, outboundFetch: pinnedFetch, BUCKET: bucket, READROOM_MAX_PDF_BYTES: process.env.READROOM_MAX_PDF_BYTES });
     outgoing.writeHead(response.status, Object.fromEntries(response.headers));
     if (response.body) Readable.fromWeb(response.body).pipe(outgoing); else outgoing.end();
   } catch (error) {

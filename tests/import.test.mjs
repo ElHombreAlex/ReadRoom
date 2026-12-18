@@ -7,8 +7,8 @@ function request(body) {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
   });
 }
-function run(body, outboundFetch) {
-  return worker.fetch(request(body), { pinnedDns: true, outboundFetch });
+function run(body, outboundFetch, env = {}) {
+  return worker.fetch(request(body), { pinnedDns: true, outboundFetch, ...env });
 }
 
 test("only public web URLs are accepted", () => {
@@ -44,8 +44,16 @@ test("redirects are revalidated and cannot point to a private destination", asyn
 test("an HTML page and an oversized response are rejected", async () => {
   const html = await run({ url: "https://example.org/book.pdf" }, async () => new Response("<html>not a PDF</html>"));
   assert.match((await html.json()).error, /did not return a PDF/);
-  const large = await run({ url: "https://example.org/book.pdf" }, async () => new Response("x", { headers: { "content-length": String(33 * 1024 * 1024) } }));
+  const large = await run({ url: "https://example.org/book.pdf" }, async () => new Response("x", { headers: { "content-length": String(33 * 1024 * 1024) } }), { READROOM_MAX_PDF_BYTES: String(32 * 1024 * 1024) });
   assert.match((await large.json()).error, /32 MB/);
+});
+
+test("the import ceiling follows READROOM_MAX_PDF_BYTES", async () => {
+  const advertised = async () => new Response("%PDF-1.7\n%%EOF", { headers: { "content-length": String(40 * 1024 * 1024) } });
+  const tightened = await run({ url: "https://example.org/book.pdf" }, advertised, { READROOM_MAX_PDF_BYTES: String(32 * 1024 * 1024) });
+  assert.match((await tightened.json()).error, /32 MB/);
+  const raised = await run({ url: "https://example.org/book.pdf" }, advertised, { READROOM_MAX_PDF_BYTES: String(64 * 1024 * 1024) });
+  assert.equal(raised.status, 200);
 });
 
 test("oversized import requests are rejected before any outgoing fetch", async () => {

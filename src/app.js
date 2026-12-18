@@ -3,7 +3,12 @@ import { isPhoneLayout, spreadStart, pagesFor, adjacentPosition, progressPercent
 import { installPageSwipe } from "./swipe.js";
 
 pdfjs.GlobalWorkerOptions.workerSrc = "/assets/pdf.worker.min.mjs";
-const MAX_BYTES = 32 * 1024 * 1024;
+// The server owns the import ceiling, so it can be raised without rebuilding the app.
+let maxPdfBytes = 200 * 1024 * 1024;
+const formatBytes = (bytes) => {
+  const megabytes = bytes / (1024 * 1024);
+  return megabytes >= 1024 ? `${Math.round(megabytes / 1024)} GB` : `${Math.round(megabytes)} MB`;
+};
 const $ = (selector) => document.querySelector(selector);
 const dialog = $("#import-dialog");
 const status = $("#import-status");
@@ -59,7 +64,19 @@ async function libraryJson(url, options = {}) {
   return response.status === 204 ? null : response.json();
 }
 const bookUrl = (id) => `/api/books/${encodeURIComponent(id)}`;
-const getBooks = async () => { const library = await libraryJson("/api/books"); serverLibraryId = library.libraryId; return library.books; };
+function applyPdfLimit(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return;
+  maxPdfBytes = bytes;
+  const hint = $("#file-limit");
+  if (hint) hint.textContent = `PDF ONLY · UP TO ${formatBytes(bytes)}`;
+}
+
+const getBooks = async () => {
+  const library = await libraryJson("/api/books");
+  serverLibraryId = library.libraryId;
+  applyPdfLimit(library.maxPdfBytes);
+  return library.books;
+};
 const deleteBook = (id) => libraryJson(bookUrl(id), { method: "DELETE" });
 async function putBookBytes(url, blob, type) {
   return libraryJson(url, { method: "PUT", headers: { "Content-Type": type }, body: blob });
@@ -350,7 +367,7 @@ async function createCover(pdf) {
 }
 
 async function importBlob(blob, name) {
-  if (blob.size > MAX_BYTES) throw new Error("That PDF is larger than the 32 MB limit.");
+  if (blob.size > maxPdfBytes) throw new Error(`That PDF is larger than the ${formatBytes(maxPdfBytes)} limit.`);
   if (!blob.size) throw new Error("This file is empty. Choose a PDF with pages.");
   const signature = new TextDecoder().decode(await blob.slice(0, 1024).arrayBuffer());
   if (!signature.includes("%PDF-")) throw new Error("That file does not appear to be a PDF.");
