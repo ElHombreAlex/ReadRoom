@@ -143,3 +143,7 @@ PDF rendering uses [Mozilla PDF.js](https://mozilla.github.io/pdf.js/), licensed
 ## Set it up with an AI agent
 
 If you use an AI assistant that can run commands on your computer (Claude Code, Codex, Cursor, and similar), point it at this repository and ask it to set ReadRoom up. The file [`AGENTS.md`](AGENTS.md) contains step-by-step instructions written for exactly that purpose, including how to install it, verify it works, change the size limit, and what it must not break.
+
+## License
+
+ReadRoom is free to use, change, and share under the [MIT License](LICENSE). Take it, fork it, host it for your friends — that is what it is for.
